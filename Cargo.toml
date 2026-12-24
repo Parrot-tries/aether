@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aether-core",
+    "crates/aether-extractors",
+    "crates/aether-license",
+    "crates/aether-cli",
+]
+default-members = ["crates/aether-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+ed25519-dalek = "2.1"
+getrandom = "0.2"
+hex = "0.4"
+ignore = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3.10"
+thiserror = "2.0"
+time = { version = "0.3", features = ["formatting", "macros"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["ansi", "env-filter", "fmt", "json"] }
+tree-sitter = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
