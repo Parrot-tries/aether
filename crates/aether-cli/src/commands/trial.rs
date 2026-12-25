@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aether_license::{Feature, FeatureGate, LicenseManager, TrialStatus, unix_now};
+use aether_license::{FeatureGate, LicenseManager, TrialStatus, unix_now};
 use serde::Serialize;
 
 use crate::app::AppError;
@@ -40,7 +40,7 @@ pub struct TrialView {
 /// Convert a trial status into a view for output at time `now`.
 pub fn trial_view(status: &TrialStatus, now: i64) -> TrialView {
     let days_remaining = status.days_remaining(now);
-    let commercial_features_available = FeatureGate::allows(Feature::DesktopApp, status);
+    let commercial_features_available = FeatureGate::commercial_allowed(status);
     let clock_rollback_detected = status.clock_rollback_detected(now);
 
     let (state, started_at, expires_at, last_seen_at, message, detail) = match status {

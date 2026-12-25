@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::PathBuf;
 
 use aether_core::config::{
-    Config, ConfigScope, ConfigSource, ConfigWarning, resolve_root, write_starter_config,
+    Config, ConfigSource, ConfigWarning, resolve_root, write_starter_config,
 };
 use serde::Serialize;
 
@@ -15,8 +16,8 @@ use crate::output;
 
 #[derive(Serialize)]
 struct InitData {
-    config_path: std::path::PathBuf,
-    roots: Vec<std::path::PathBuf>,
+    config_path: PathBuf,
+    roots: Vec<PathBuf>,
     next_steps: Vec<String>,
 }
 
@@ -133,11 +134,11 @@ pub fn show(context: &CommandContext) -> Result<(), AppError> {
         text.push_str("#   none: built-in defaults\n");
     } else {
         for source in context.sources() {
-            let scope = match source.scope {
-                ConfigScope::Global => "global",
-                ConfigScope::Project => "project",
-            };
-            text.push_str(&format!("#   {scope}: {}\n", source.path.display()));
+            text.push_str(&format!(
+                "#   {}: {}\n",
+                source.scope.as_str(),
+                source.path.display()
+            ));
         }
     }
 
@@ -175,11 +176,11 @@ pub fn validate(context: &CommandContext) -> Result<(), AppError> {
         text.push_str("  none: built-in defaults are in effect\n");
     } else {
         for source in context.sources() {
-            let scope = match source.scope {
-                ConfigScope::Global => "global",
-                ConfigScope::Project => "project",
-            };
-            text.push_str(&format!("  {scope}: {}\n", source.path.display()));
+            text.push_str(&format!(
+                "  {}: {}\n",
+                source.scope.as_str(),
+                source.path.display()
+            ));
         }
     }
 

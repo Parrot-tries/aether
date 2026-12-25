@@ -78,7 +78,7 @@ impl TrialStatus {
     pub fn effective_now(&self, now: i64) -> i64 {
         match self {
             Self::Active { last_seen_at, .. } => {
-                if now.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < *last_seen_at {
+                if is_clock_rollback(now, *last_seen_at) {
                     *last_seen_at
                 } else {
                     now
@@ -109,9 +109,7 @@ impl TrialStatus {
     /// Whether a clock jump larger than the tolerance was detected.
     pub fn clock_rollback_detected(&self, now: i64) -> bool {
         match self {
-            Self::Active { last_seen_at, .. } => {
-                now.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < *last_seen_at
-            }
+            Self::Active { last_seen_at, .. } => is_clock_rollback(now, *last_seen_at),
             _ => false,
         }
     }
@@ -206,26 +204,22 @@ impl LicenseManager {
         })
     }
 
-    /// Inspect the trial and persist a new `last_seen_at` at most once per hour.
+    /// Inspect the trial and persist a new `last_seen_at` checkpoint.
     ///
+    /// While the trial is active, the checkpoint advances at most once per hour.
+    /// A clock jump backwards larger than the tolerance never rewrites it. Once
+    /// the clock reaches or passes expiry, `last_seen_at` is persisted as
+    /// `expires_at` once, so a later clock rollback cannot revive the trial.
     /// Commands that unlock commercial features call this after checking the
-    /// trial. A clock jump backwards larger than the tolerance never rewrites
-    /// the checkpoint. Failed checkpoint writes return an error; the previous
-    /// valid token remains in place because writes are atomic.
+    /// trial. Failed checkpoint writes return an error; the previous valid token
+    /// remains in place because writes are atomic.
     pub fn check_and_touch(&self, now: i64) -> Result<TrialStatus, LicenseError> {
+        validate_now(now)?;
         let status = self.inspect(now)?;
-        let TrialStatus::Active {
-            expires_at,
-            last_seen_at,
-            ..
-        } = status
-        else {
-            return Ok(status);
-        };
-
-        let rolled_back = now.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < last_seen_at;
-        let due = now >= last_seen_at.saturating_add(LAST_SEEN_WRITE_INTERVAL_SECS);
-        if rolled_back || !due || now >= expires_at {
+        if !matches!(
+            status,
+            TrialStatus::Active { .. } | TrialStatus::Expired { .. }
+        ) {
             return Ok(status);
         }
 
@@ -236,23 +230,27 @@ impl LicenseManager {
         else {
             return self.inspect(now);
         };
-        // Re-check after the second read: another process may have replaced or
-        // advanced the token between inspect and touch.
-        if now < payload.last_seen_at || now >= payload.expires_at {
-            return self.inspect(now);
+
+        if now >= payload.expires_at {
+            if payload.last_seen_at >= payload.expires_at {
+                return Ok(status_from_payload(&payload, now));
+            }
+            payload.last_seen_at = payload.expires_at;
+        } else {
+            let rolled_back = is_clock_rollback(now, payload.last_seen_at);
+            let due = now
+                >= payload
+                    .last_seen_at
+                    .saturating_add(LAST_SEEN_WRITE_INTERVAL_SECS);
+            if rolled_back || !due {
+                return Ok(status_from_payload(&payload, now));
+            }
+            payload.last_seen_at = now;
         }
 
-        let started_at = payload.started_at;
-        let expires_at = payload.expires_at;
-        payload.last_seen_at = now;
         let envelope = sign_payload(&identity, &payload, &self.token_path)?;
         self.write_token(&envelope)?;
-
-        Ok(TrialStatus::Active {
-            started_at,
-            expires_at,
-            last_seen_at: now,
-        })
+        Ok(status_from_payload(&payload, now))
     }
 
     fn read_token(&self) -> Result<TokenRead, LicenseError> {
@@ -564,9 +562,13 @@ fn validate_now(now: i64) -> Result<(), LicenseError> {
     }
 }
 
+fn is_clock_rollback(now: i64, last_seen_at: i64) -> bool {
+    now.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < last_seen_at
+}
+
 fn status_from_payload(payload: &TrialPayload, now: i64) -> TrialStatus {
     let last_seen_at = payload.last_seen_at;
-    let effective = if now.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < last_seen_at {
+    let effective = if is_clock_rollback(now, last_seen_at) {
         last_seen_at
     } else {
         now
@@ -664,7 +666,7 @@ fn verify_payload(payload: &TrialPayload, identity: &Identity) -> Result<(), Str
     if payload.expires_at != expected_expiry {
         return Err("trial expiry is not exactly 90 days after the start".to_owned());
     }
-    if payload.last_seen_at < payload.started_at || payload.last_seen_at >= payload.expires_at {
+    if payload.last_seen_at < payload.started_at || payload.last_seen_at > payload.expires_at {
         return Err("trial last-seen timestamp is outside the trial window".to_owned());
     }
     Ok(())
@@ -997,6 +999,33 @@ mod tests {
         assert!(status.is_active());
         assert_eq!(status.days_remaining(T0), Some(1));
         assert_eq!(status.effective_now(T0), almost_expired);
+
+        // Touching the token at or after expiry persists the expiry high-water
+        // mark once, so moving the clock back cannot revive the trial.
+        let expiry = T0 + TRIAL_SECONDS;
+        let past_expiry = manager
+            .check_and_touch(expiry + 100)
+            .expect("touch past expiry");
+        assert!(matches!(past_expiry, TrialStatus::Expired { .. }));
+        let persisted = read_token_value(&manager);
+        assert_eq!(
+            persisted["payload"]["last_seen_at"],
+            serde_json::json!(expiry)
+        );
+        let after_rollback = manager.inspect(T0 + day).expect("inspect after expiry");
+        assert!(
+            matches!(after_rollback, TrialStatus::Expired { .. }),
+            "the persisted expiry marker must keep the trial expired"
+        );
+        let token_before = fs::read(manager.token_path()).expect("token bytes");
+        manager
+            .check_and_touch(expiry + 200)
+            .expect("second touch past expiry");
+        assert_eq!(
+            fs::read(manager.token_path()).expect("token bytes"),
+            token_before,
+            "the expiry marker is written once"
+        );
     }
 
     #[test]

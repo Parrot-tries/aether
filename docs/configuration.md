@@ -37,7 +37,7 @@ Home is resolved from `HOME`, then `USERPROFILE`, then `HOMEDRIVE` + `HOMEPATH` 
 
 These rules apply only to keys marked **path** below: `index.roots[]` and `storage.database`.
 
-1. A leading `~` or `~/` (or `~\` on Windows) expands to the home directory. `~other-user` is rejected with a message to use an absolute path or `~/...`.
+1. A leading `~`, `~/`, or `~\` expands to the home directory. `~other-user` is rejected with a message to use an absolute path or `~/...`.
 2. Absolute paths are used as written, after lexical cleanup of `.` and `..`.
 3. Relative paths resolve against the **directory containing the file that sets the value**. For the global file that is `~/.config/aether/`; for a project file `.aether/config.toml` that is `<project>/.aether/`.
 4. Environment variables are not expanded inside TOML. Only the directory overrides above affect paths.
@@ -51,6 +51,7 @@ This is the file written by `aether config init` (with one root path supplied). 
 
 ```toml
 # Aether configuration (schema version 1).
+# Full reference: docs/configuration.md
 # Precedence: defaults < this file < nearest .aether/config.toml
 
 schema_version = 1
@@ -64,7 +65,7 @@ follow_symlinks = false
 include_hidden = false
 include_non_git = false
 max_file_size_kb = 1024
-# 0 selects the number of available CPU cores.
+# 0 selects available parallelism; indexing is sequential and does not use this yet.
 workers = 0
 watch = false
 debounce_ms = 500
@@ -164,7 +165,7 @@ Git context is local only. Remote URLs are sanitized before storage: credentials
 | `dimension` | integer | `384` | `1..=8192`. Must match the vector length produced by the model. | Phase 2 |
 | `batch_size` | integer | `32` | `1..=1024`. Inputs per embedding request to the local worker. | Phase 2 |
 
-Until Phase 2 exists, these values are validated but no embedding work is performed. Search in Phase 1 is keyword and structural.
+Until Phase 2 exists, these values are validated but no embedding work is performed. Search in Phase 1 is keyword-only.
 
 ### `[logging]`
 
@@ -178,7 +179,7 @@ Logs are written to **stderr** in every format so stdout remains clean for resul
 
 ## 4. Keys that are intentionally absent
 
-- **Telemetry keys.** Phase 0 has no telemetry and no network code. Adding a telemetry key before a reviewed, anonymous, opt-in implementation would promise behavior that does not exist.
+- **Telemetry keys.** This build has no telemetry and no network code. Adding a telemetry key before a reviewed, anonymous, opt-in implementation would promise behavior that does not exist.
 - **Network or update keys.** The trial never phones home. An optional user-initiated update check will add its own explicit configuration when implemented, with no effect on the trial.
 - **Trial or license keys.** Trial length, grace periods, and feature gates are code constants and signed tokens, not user-editable configuration. Editing TOML must never unlock features.
 - **Analysis thresholds.** Advanced analytics rules belong to the commercial tier. Their parameters will live in versioned rule configuration when those rules exist, so a stale config key cannot silently disable a required grounding check.
@@ -186,7 +187,7 @@ Logs are written to **stderr** in every format so stdout remains clean for resul
 
 ## 5. Validation and errors
 
-Validation happens after merging, before any command opens storage (except commands that only display configuration). All errors are typed and mapped to exit code `2` by the CLI.
+Validation happens after merging and before command handlers run, so no command opens storage or writes files with an invalid effective configuration. All errors are typed and mapped to exit code `2` by the CLI.
 
 | Situation | Behavior |
 |---|---|

@@ -106,7 +106,7 @@ where
 fn resolve_dir_override(value: Option<OsString>, cwd: &Path) -> Option<PathBuf> {
     let value = non_empty(value)?;
     let path = PathBuf::from(value);
-    Some(make_absolute(&path, cwd))
+    Some(normalize_lexical(&make_absolute(&path, cwd)))
 }
 
 fn find_project_config(cwd: &Path) -> Option<PathBuf> {
@@ -165,7 +165,12 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !normalized.pop() {
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) {
+                    normalized.pop();
+                } else if !normalized.has_root() {
                     normalized.push("..");
                 }
             }
@@ -335,6 +340,11 @@ mod tests {
         assert_eq!(
             normalize_lexical(Path::new("/a/./b/../c")),
             PathBuf::from("/a/c")
+        );
+        assert_eq!(normalize_lexical(Path::new("/../a")), PathBuf::from("/a"));
+        assert_eq!(
+            normalize_lexical(Path::new("../a/../b")),
+            PathBuf::from("../b")
         );
     }
 

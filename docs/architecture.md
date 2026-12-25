@@ -21,7 +21,7 @@ flowchart LR
     CLI --> Engine["aether-core library"]
     Desktop --> Engine
     Engine --> DB[("aether.db (SQLite)")]
-    Engine --> Git["Local Git repositories (git2)"]
+    Engine --> Git["Local Git repositories (metadata via libgit2 planned)"]
     Engine --> Worker["Python embedding worker (Phase 2)"]
     Engine --> FS["Configured roots + .gitignore/.aetherignore"]
     Commercial["Commercial crates (Phase 2+)"]
@@ -53,7 +53,8 @@ aether/
 │   ├── schema-v1.md                   # now: schema, invariants, transactions, full DDL
 │   ├── configuration.md               # now: every key and path rule
 │   ├── trial.md                       # now: token format, lifecycle, edge cases, subscription design
-│   ├── phase-0-plan.md                # now: ordered tasks and acceptance criteria
+│   ├── phase-0-plan.md                # now: historical foundation tasks and acceptance criteria
+│   ├── phase-1-plan.md                # now: Phase 1 scope, verification, and known limits
 │   └── adr/                           # Phase 1+: short decision records for later architecture changes
 ├── crates/
 │   ├── aether-core/                   # now: open-source engine primitives and, from Phase 1, indexing/query logic
@@ -184,7 +185,7 @@ aether/
 
 | Crate | Why it is separate | Dependency direction |
 |---|---|---|
-| `aether-core` | The engine must be usable by the CLI, desktop shell, tests, and commercial crates without depending on any frontend. It owns configuration, storage, indexing, and query logic. | Depends on `aether-extractors`, `aether-license` only where feature checks are needed by orchestration; core indexing/query APIs themselves do not require a trial. |
+| `aether-core` | The engine must be usable by the CLI, desktop shell, tests, and commercial crates without depending on any frontend. It owns configuration, storage, indexing, and query logic. | Depends on `aether-extractors` only. It does not depend on `aether-license` because core APIs never consult the trial gate. |
 | `aether-extractors` | Parsers change often and carry heavy parser dependencies. Keeping them behind a narrow trait lets parsers evolve, be fixture-tested, and be added without touching storage or CLI code. | Depends on no Aether crate. Core depends on it, never the reverse. |
 | `aether-license` | Trial/subscription logic and the feature catalog must be the single decision point for gating. It is small, auditable, and has no database, CLI, or network dependency. | Depends on no Aether crate. CLI, core orchestration, and commercial crates may depend on it. |
 | `aether-reports` | Basic report rendering is open source and useful without the CLI. Separating it from premium templates keeps the open-core boundary explicit. | Depends on core report data types. Commercial premium reports may depend on it. |

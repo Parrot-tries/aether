@@ -40,14 +40,23 @@ jobs:
         run: cargo test --workspace --all-targets
 
   docs:
-    name: Documentation links
+    name: Documentation build and links
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check docs build without warnings
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps
+
       - name: Check required documents exist
         shell: bash
         run: |
           for f in README.md LICENSE docs/architecture.md docs/schema-v1.md \
-                   docs/configuration.md docs/phase-0-plan.md docs/trial.md; do
+                   docs/configuration.md docs/phase-0-plan.md docs/phase-1-plan.md docs/trial.md; do
             test -s "$f" || { echo "Missing or empty: $f"; exit 1; }
           done

@@ -46,6 +46,16 @@ pub enum ConfigScope {
     Project,
 }
 
+impl ConfigScope {
+    /// Lowercase name used in configuration output and JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Project => "project",
+        }
+    }
+}
+
 /// A configuration file that contributed to the effective configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConfigSource {
@@ -950,7 +960,7 @@ follow_symlinks = false
 include_hidden = false
 include_non_git = false
 max_file_size_kb = 1024
-# 0 selects the number of available CPU cores.
+# 0 selects available parallelism; indexing is sequential and does not use this yet.
 workers = 0
 watch = false
 debounce_ms = 500

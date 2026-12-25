@@ -100,9 +100,14 @@ impl FeatureGate {
     /// Subscription and grace-period states plug into this function in Phase 3.
     /// They never alter the result for core features.
     pub fn allows(feature: Feature, status: &TrialStatus) -> bool {
-        if feature.is_core() {
-            return true;
-        }
+        feature.is_core() || Self::commercial_allowed(status)
+    }
+
+    /// Whether commercial features are available for `status`.
+    ///
+    /// Shared by per-feature checks and user-facing summaries so there is one
+    /// definition of the current trial rule.
+    pub fn commercial_allowed(status: &TrialStatus) -> bool {
         matches!(status, TrialStatus::NotStarted | TrialStatus::Active { .. })
     }
 }

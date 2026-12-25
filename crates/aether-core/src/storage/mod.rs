@@ -169,22 +169,27 @@ impl Database {
         })
     }
 
-    /// Read row counts for status output.
+    /// Read row counts for status output from one consistent snapshot.
     pub fn stats(&self) -> Result<StorageStats, StorageError> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|source| self.sqlite_error(source))?;
         let count = |sql: &str| -> Result<i64, StorageError> {
-            self.conn
-                .query_row(sql, [], |row| row.get(0))
+            tx.query_row(sql, [], |row| row.get(0))
                 .map_err(|source| self.sqlite_error(source))
         };
 
-        Ok(StorageStats {
+        let stats = StorageStats {
             schema_version: self.schema_version()?,
             repositories: count("SELECT COUNT(*) FROM repositories WHERE deleted_at IS NULL")?,
             files: count("SELECT COUNT(*) FROM files WHERE deleted_at IS NULL")?,
             symbols: count("SELECT COUNT(*) FROM symbols WHERE deleted_at IS NULL")?,
             embeddings: count("SELECT COUNT(*) FROM embeddings")?,
             findings: count("SELECT COUNT(*) FROM analysis_findings WHERE deleted_at IS NULL")?,
-        })
+        };
+        tx.finish().map_err(|source| self.sqlite_error(source))?;
+        Ok(stats)
     }
 
     fn sqlite_error(&self, source: rusqlite::Error) -> StorageError {
@@ -205,6 +210,20 @@ fn configure(conn: &Connection, path: &Path, busy_timeout_ms: u64) -> Result<(),
         .map_err(sqlite)?;
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(sqlite)?;
+
+    // Check compatibility before changing persistent settings such as
+    // journal_mode. A database written by a newer build must stay untouched.
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(sqlite)?;
+    if version < 0 || version > i64::from(SCHEMA_VERSION) {
+        return Err(StorageError::UnsupportedSchema {
+            path: path.to_path_buf(),
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+
     // WAL lets readers use the last committed snapshot while a writer builds
     // the next one. In-memory databases report "memory" instead of "wal".
     let _journal_mode: String = conn
@@ -550,6 +569,7 @@ mod tests {
                 .expect("set version");
         }
 
+        let bytes_before = fs::read(&path).expect("read file before open");
         let error = Database::open(&path, 5_000).expect_err("newer schema must fail");
         match error {
             StorageError::UnsupportedSchema {
@@ -560,12 +580,17 @@ mod tests {
             }
             other => panic!("unexpected error: {other}"),
         }
+        assert_eq!(
+            fs::read(&path).expect("read file after open"),
+            bytes_before,
+            "the rejected file must not be modified"
+        );
 
         let conn = Connection::open(&path).expect("reopen raw");
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("read version");
-        assert_eq!(version, 99, "the rejected file is left untouched");
+        assert_eq!(version, 99);
     }
 
     #[test]

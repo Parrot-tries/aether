@@ -12,6 +12,9 @@ use crate::commands::trial::{TrialView, render_trial, trial_view};
 use crate::commands::{CommandContext, PathsView, paths_view};
 use crate::output;
 
+const BUILD_PHASE: &str = "phase_1_indexing_and_search";
+const CAPABILITY_NOTE: &str = "Phase 1 build: repository indexing and keyword symbol search are available. Reports and advanced features arrive in later phases.";
+
 #[derive(Serialize)]
 struct StorageView {
     path: PathBuf,
@@ -31,11 +34,11 @@ struct Capabilities {
 impl Capabilities {
     fn current() -> Self {
         Self {
-            phase: "phase_1_indexing_and_search",
+            phase: BUILD_PHASE,
             indexing: true,
             search: true,
             reports: false,
-            note: "Phase 1 build: repository indexing and keyword symbol search are available. Reports and advanced features arrive in later phases.",
+            note: CAPABILITY_NOTE,
         }
     }
 }
@@ -88,7 +91,7 @@ pub fn run(context: &CommandContext) -> Result<(), AppError> {
     let data = StatusData {
         name: "aether",
         version: env!("CARGO_PKG_VERSION"),
-        build_phase: "phase_1_indexing_and_search",
+        build_phase: BUILD_PHASE,
         paths: paths_view(context),
         config_sources: context.sources().to_vec(),
         warnings: context.warnings().to_vec(),

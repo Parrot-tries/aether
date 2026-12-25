@@ -121,7 +121,7 @@ Not verified:
 - [x] Expiry is exact to the second: active at `expires_at - 1`, expired at `expires_at`.
 - [x] Token from another install is rejected.
 - [x] Payload tampering is detected by Ed25519 verification; malformed JSON and corrupt identity return `Invalid`.
-- [x] `check_and_touch` persists `last_seen_at` at most once per hour.
+- [x] `check_and_touch` persists `last_seen_at` at most once per hour while active, and persists the expiry marker `last_seen_at = expires_at` once at or after expiry.
 - [x] Clock rollback beyond 300 seconds does not extend remaining days; drift within tolerance is accepted; displayed days never exceed 90.
 - [x] Invalid timestamps and overflow are rejected.
 - [x] On Unix, license directories are `0700` and secret/token files are `0600`.
@@ -159,7 +159,7 @@ Not verified:
 
 ### 0.10 — Tests and CI on three platforms
 
-**Work:** Add unit and integration tests across all crates; add `.github/workflows/ci.yml` with a Linux/macOS/Windows matrix running `fmt`, `clippy -D warnings`, and tests, plus a documentation-presence job.
+**Work:** Add unit and integration tests across all crates; add `.github/workflows/ci.yml` with a Linux/macOS/Windows matrix running `fmt`, `clippy -D warnings`, and tests, plus a documentation build and presence job.
 
 **Acceptance criteria**
 

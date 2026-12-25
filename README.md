@@ -2,7 +2,7 @@
 
 **Local-first codebase intelligence for senior engineers and consultants.**
 
-Aether indexes your local Git repositories into a private, queryable knowledge graph and semantic index. It understands structure (symbols, imports, calls, inheritance) and meaning (local embeddings), across the languages you actually use. Core indexing, search, and basic reports work fully offline.
+Aether indexes your local Git repositories into a private, queryable knowledge graph and semantic index. It understands structure (symbols, imports, calls, inheritance) and meaning (local embeddings), across the languages you actually use. Core indexing and keyword search work fully offline; later phases follow the same local-first rule.
 
 > **Project status: Phase 1 — indexing and keyword search.**
 > This build adds repository discovery, incremental indexing of Rust, TypeScript/TSX, and Python, transactional SQLite writes, basic keyword search, and a local 90-day trial that starts only after the first successful index. `config`, `index`, `search`, `status`, and `trial status` work with human and `--json` output. Embeddings, semantic search, reports, and the desktop app are later phases. See [docs/phase-1-plan.md](docs/phase-1-plan.md) for verification and known limits.
@@ -167,7 +167,10 @@ Full details, including the recommended final workspace tree and the justificati
 │   ├── aether-license/         Offline trial token, clock rules, feature gate
 │   └── aether-cli/             `aether` binary and integration tests
 ├── docs/                       Architecture, schema, configuration, trial, Phase 0/1 plans
-├── .github/workflows/ci.yml    fmt, clippy, tests on Linux, macOS, Windows
+├── site/                       Static landing site (deployed with GitHub Pages)
+├── .github/workflows/
+│   ├── ci.yml                  fmt, clippy, tests on Linux, macOS, Windows
+│   └── pages.yml               Deploys site/ to GitHub Pages
 ├── LICENSE                     Apache-2.0
 └── README.md
 ```
@@ -209,6 +212,7 @@ The current repository contains only open-source code. Trial enforcement primiti
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 CI runs formatting, linting, and tests on Ubuntu, macOS, and Windows. Tests cover configuration layering and errors, schema migration and constraints, FTS5 synchronization, corrupt and newer databases, trial lifecycle and tamper detection, clock rollback, feature gates, CLI JSON envelopes and exit codes, extractor fixtures, repository discovery, incremental indexing, deletes, filters, stale-run recovery, and first-run guidance.

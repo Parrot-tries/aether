@@ -132,7 +132,7 @@ license/
 | `payload.issued_at` | Unix seconds when the token was signed | Non-negative, not after `started_at` |
 | `payload.started_at` | Unix seconds of the first successful index | Non-negative |
 | `payload.expires_at` | Trial end | Must equal `started_at + 7,776,000` exactly |
-| `payload.last_seen_at` | Clock high-water mark | `started_at <= last_seen_at < expires_at` |
+| `payload.last_seen_at` | Clock high-water mark | `started_at <= last_seen_at <= expires_at`; value `expires_at` is the expiry marker |
 | `signature` | Ed25519 signature, hex | 64 bytes; verifies with the local install public key |
 
 ### Signing and verification
@@ -149,7 +149,7 @@ Signed bytes:
 4. Re-serialize the parsed payload struct deterministically and verify the Ed25519 signature with the install public key. Any change to a signed field fails verification.
 5. Evaluate expiry against the effective time (Section 7).
 
-The JSON file is stored pretty-printed for supportability, but the signature is over the compact deterministic serialization of the parsed struct, not over the file bytes. Whitespace changes alone do not invalidate the token; any payload field change does.
+The JSON file is stored pretty-printed for supportability, but the signature is over the compact deterministic serialization of the parsed struct, not over the file bytes. Whitespace changes alone do not invalidate the token; any payload field change does. When the trial expires, `last_seen_at` may equal `expires_at` as the expiry high-water mark; values after `expires_at` are rejected.
 
 ## 7. Lifecycle, statuses, and clock rules
 
@@ -180,12 +180,13 @@ Each valid token contains `last_seen_at`. `LicenseManager::check_and_touch(now)`
 
 1. Verifies the token as usual.
 2. If `now` is more than **300 seconds (5 minutes)** behind `last_seen_at`, treats it as a clock rollback and does not rewrite the checkpoint. Expiry evaluation uses `last_seen_at` as the effective time. A rollback cannot make an expired trial active or add days.
-3. Otherwise, if at least **3600 seconds (1 hour)** have passed since `last_seen_at`, updates `last_seen_at = now`, re-signs the payload, and writes the token atomically.
-4. A clock jump smaller than 300 seconds is treated as normal drift. Real time is used, and the displayed remaining days are capped at 90 so a tiny backwards drift never shows "91 days".
+3. If `now` is at or after `expires_at`, records `last_seen_at = expires_at` once, re-signs the payload, and writes the token atomically. This expiry marker stays inside the allowed token window and prevents a later clock rollback from reviving the trial.
+4. Otherwise, if at least **3600 seconds (1 hour)** have passed since `last_seen_at`, updates `last_seen_at = now`, re-signs the payload, and writes the token atomically.
+5. A clock jump smaller than 300 seconds is treated as normal drift. Real time is used, and the displayed remaining days are capped at 90 so a tiny backwards drift never shows "91 days".
 
 `inspect(now)` is read-only and never writes. It still applies the same rollback rule when computing the returned status and days remaining. `aether status` and `aether trial status` use `inspect`, so viewing status never changes license files. Commands that unlock commercial features call `check_and_touch` after verifying the gate.
 
-Moving the clock forward can expire the trial early; moving it back later cannot revive it if the persisted high-water mark passed expiry. Moving the clock back before the high-water mark also cannot add days. The only way to extend beyond 90 days offline is deleting or fully replacing local state, which is outside the protected threat model.
+Moving the clock forward can expire the trial early. If a touching command runs while the clock is at or after expiry, the token records `last_seen_at = expires_at`, and moving the clock back later cannot revive the trial. Moving the clock back before the recorded high-water mark cannot add days; effective time stays at the high-water mark. `inspect`-only commands do not write, so if the clock is moved forward past expiry and back again without any touching command running while it was forward, the trial can look active again; this is an accepted limit of the read-only status path. Deleting or fully replacing local state remains outside the protected threat model.
 
 ### Integration with the feature gate
 
@@ -284,7 +285,7 @@ The paid-token verifier will live in `aether-license/src/subscription.rs`. A `Li
 | Token has unknown envelope/payload version | `Invalid`, never ignored. |
 | Clock moved back 2 hours | Rollback detected (>300 s). Effective time is `last_seen_at`; no extra days. |
 | Clock moved back 2 minutes | Treated as drift. Real time used; days capped at 90. |
-| Clock moved forward past expiry, then back | If a checkpoint recorded a time at/after expiry, rollback evaluation keeps the trial expired. If the clock was moved forward only briefly and no checkpoint was written, running commands may still see it as active; the next touch after the hourly interval records the forward time. This is an accepted limitation of hourly checkpoints. |
+| Clock moved forward past expiry, then back | If `check_and_touch` ran while the clock was at or after expiry, the expiry marker (`last_seen_at = expires_at`) is persisted and the trial stays `Expired` after the clock moves back. `inspect`-only commands never write, so with no touching command while the clock was forward the trial can show `Active` again. This is an accepted limitation of the read-only status path. |
 | Data directory is read-only | Reading an existing token works. `start_if_needed` or a checkpoint write returns an I/O error naming the path; nothing is silently reset. |
 | Trial expires during a long index | The running command completes; entitlement is re-checked before a commercial feature is used. The open-source index itself is not interrupted. |
 | Trial record invalid | Core commands work normally. Commercial UI shows a calm explanation and does not loop on errors or aggressively prompt for payment. |
@@ -316,7 +317,7 @@ Tests in `crates/aether-license` cover:
 - Exact expiry at `started_at + 90 days`; an expired token is never overwritten.
 - Payload tampering detected by signature; malformed JSON and a corrupt identity produce `Invalid`, not a crash.
 - A token copied to another install is rejected.
-- Last-seen persistence at most hourly; rollback does not extend remaining days; small drift is tolerated and capped at 90 days.
+- Last-seen persistence at most hourly while active; touching at or past expiry persists the expiry marker once so rollback cannot revive the trial; rollback does not extend remaining days; small drift is tolerated and capped at 90 days.
 - Negative and overflowing timestamps are rejected.
 - On Unix, license root and identity directories are `0700` and key/token files are `0600`.
 - Feature-gate matrix: core always allowed; commercial allowed for `NotStarted`/`Active`, locked for `Expired`/`Invalid`.

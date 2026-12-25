@@ -24,6 +24,8 @@ Connection setup in `Database::open`:
 | `temp_store` | `MEMORY` | Small temporary B-trees stay off disk |
 | `mmap_size` | 268,435,456 bytes | Faster reads for larger indexes on 64-bit systems; advisory |
 
+`Database::open` sets only the connection-local busy timeout and foreign-key enforcement before checking `PRAGMA user_version`. It enables WAL and the other persistent settings only after the version is known to be supported, so a database written by a newer build is rejected without modifying its file.
+
 `PRAGMA user_version` is the authoritative schema version. `meta.schema_version` mirrors it for tools.
 
 ## 2. Conventions
@@ -250,7 +252,7 @@ A vector is valid only if `embeddings.content_hash` equals the owner's current c
 ### 5.4 Soft deletion and garbage collection
 
 - Soft-delete on file removal and repository removal; findings can be soft-deleted when superseded in a later view.
-- Garbage collection (Phase 1 `storage/gc.rs`, planned default retention 30 days) runs in small transactions:
+- Garbage collection (planned; not in current Phase 1 scope; default retention 30 days when added) runs in small transactions:
   - hard-delete `files` rows with `deleted_at` older than retention (cascades symbols, relationships, embeddings, git metadata; FTS delete triggers fire);
   - hard-delete `repositories` rows with `deleted_at` older than retention (cascades files and runs);
   - hard-delete `symbols` rows soft-deleted earlier than retention (cascades their outgoing edges; FTS delete triggers fire);
@@ -281,7 +283,7 @@ Index policy: partial indexes on active rows keep the hot indexes smaller when h
 
 ## 7. Migration policy
 
-- The current build supports schema versions `0` (empty file) and `1`. A file with `user_version > 1` is rejected with a message to upgrade Aether; it is never opened for writing.
+- The current build supports schema versions `0` (empty file) and `1`. A file with `user_version > 1` is rejected with a message to upgrade Aether before any persistent pragma changes it; it is never opened for writing.
 - `0 -> 1` runs inside one `BEGIN IMMEDIATE` transaction: execute `schema_v1.sql`, insert `meta.schema_version`, set `PRAGMA user_version = 1`. Any error rolls back the whole migration, leaving no partial tables and `user_version = 0`.
 - Reopening a version 1 database performs no DDL.
 - Future migrations are numbered, forward-only, and run in ascending order inside transactions. Before any migration above 1, take an online backup snapshot (SQLite backup API or `VACUUM INTO`) into the data directory, so a failed upgrade has a recoverable copy. Destructive changes require a migration step that copies data before dropping columns/tables.
@@ -297,7 +299,7 @@ Phase 0 storage tests in `aether-core/src/storage` cover:
 - foreign-key rejection of orphan symbols and cascading deletion from repository to files and symbols;
 - embedding vector-length check, exactly-one-owner check, and finding uniqueness per `(run_id, finding_key)`;
 - corrupt database file returns a named error;
-- newer `user_version` is rejected and the file is untouched (still version 99);
+- newer `user_version` is rejected and the file bytes are unchanged (still version 99, journal mode not switched);
 - a database path that is a directory is rejected.
 
 Phase 1 adds:
