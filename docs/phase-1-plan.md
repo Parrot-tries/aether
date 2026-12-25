@@ -90,7 +90,7 @@ CI on GitHub-hosted Ubuntu, macOS, and Windows runners passed on `main` after th
 Not verified or not implemented in Phase 1:
 
 - MSVC linking on this machine (no Visual Studio linker installed); the GNU toolchain was used.
-- Performance targets: a one-off Phase 1 CLI measurement on a generated 2M-line repository is recorded in [architecture.md](architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms unchanged, 529.5 ms for one changed file) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s vs < 90 s) and common-keyword search (median 359.8–646.9 ms vs < 80 ms) missed their targets. No Criterion benchmark harness exists yet, and indexing is sequential.
+- Performance targets: a one-off Phase 1 CLI measurement on a generated 2M-line repository is recorded in [architecture.md](architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms unchanged, 529.5 ms for one changed file) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s vs < 90 s) and common-keyword search (median 359.8–646.9 ms vs < 80 ms) missed their targets. A Criterion harness for the main indexing and keyword-search paths now exists in `crates/aether-core/benches/` (`cargo bench -p aether-core`); indexing is still sequential.
 - Full index-transaction rollback under an injected mid-transaction failure (rollback behavior relies on SQLite transactions; stale-run recovery and failed initial-run status are tested).
 - Embeddings, semantic/hybrid ranking, structural relationship traversal, reports, watcher/daemon, Git history metadata, the desktop app, and subscription verification.
 
