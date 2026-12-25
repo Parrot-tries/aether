@@ -352,7 +352,31 @@ Dependency isolation: `python/aether-intelligence/pyproject.toml` plus a lockfil
 | Resident indexer/daemon < 1.5 GB | Bounded file batches, no whole-repository AST retention, embeddings stored to SQLite in batches, bounded channel between extractors and writer | 1–4 |
 | Responsive desktop UI | Engine work off the UI thread, progress events throttled, paginated result lists, graph data projected and streamed, heavy graph renderer loaded only when needed | 3 |
 
-Benchmarks (`cargo bench`, Criterion) will cover: walker/hash throughput, Rust/TS/Python extraction on corpus files, full and incremental index on generated fixture repositories of increasing size, FTS and structural query latency, hybrid ranking overhead, and incremental embedding catch-up. No benchmarks or measurements exist yet after Phase 1; they are deliberately not fabricated. Performance claims will report hardware, repository size in lines/files, and cold/warm cache conditions.
+Planned benchmarks (`cargo bench`, Criterion) cover: walker/hash throughput, Rust/TS/Python extraction on corpus files, full and incremental index on generated fixture repositories of increasing size, FTS and structural query latency, hybrid ranking overhead, and incremental embedding catch-up. No Criterion harness or committed benchmark corpus exists yet. Performance claims report hardware, repository size in lines/files, and cold/warm cache conditions.
+
+### Phase 1 CLI measurement (2026-12-25)
+
+This is a one-off release-CLI baseline against a generated repository. It records current behavior. It is not a regression gate or a Criterion benchmark.
+
+- **Machine:** Windows 11 Home (10.0.26300), 12th Gen Intel Core i5-12450HX (8 cores, 12 logical processors), 16 GB RAM (16,890,322,944 bytes), `x86_64-pc-windows-gnu`, `rustc 1.100.1`. The binary was built with `cargo build --release -p aether-cli`.
+- **Generated corpus:** one Git repository, 2,000 files and exactly 2,000,000 lines. It contains 700 Rust files (700,000 lines), 650 TypeScript files (650,000 lines), and 650 Python files (650,000 lines). Every file has 1,000 lines of small functions. The corpus was generated immediately before indexing and is not committed.
+- **Index result:** 2,000 files indexed, 0 skipped, 0 failed; 163,700 symbols and 20,000 relationships written. The 20,000-relationship write limit was reached, so remaining relationships were not written and warnings were reported for them.
+- **Cache state:** the OS file cache was warm because the corpus had just been generated. The SQLite index was empty at the start of the cold run.
+- **Timing method:** wall-clock time around each release CLI process, including process startup, configuration load, storage open, and JSON output. The `aether --version` baseline was median 19.0 ms (16.3–28.5 ms, 10 runs). Incremental no-change time is 3 runs. Search time is 12 runs after one warm-up. The cold index is one run.
+
+| Workload | Measured | Target | Result |
+|---|---|---|---|
+| Cold index (empty index, 2M lines) | 165.8 s (one run, exit 0) | < 90 s | Miss |
+| Incremental re-index, no file changes | median 266.5 ms (236.3–277.4 ms, 3 runs); 2,000 files skipped, 0 written | < 3 s | Pass |
+| Incremental re-index, one changed file | 529.5 ms (one run); 1 file indexed, 1,999 skipped, 77 symbols written | < 3 s | Pass |
+| Search: unique symbol (`compute_rust_0350_042`), default limit 20 | median 37.2 ms (24.6–71.8 ms, 12 runs); 1 result | < 80 ms | Pass |
+| Search: `rate limiting`, Rust filter, default limit 20 | median 380.1 ms (257.4–429.9 ms, 12 runs); 20 results | < 80 ms | Miss |
+| Search: `rate limiting`, no filter, default limit 20 | median 646.9 ms (587.7–742.2 ms, 12 runs); 20 results | < 80 ms | Miss |
+| Search: `rate limiting`, Python filter, limit 50 | median 398.0 ms (314.0–448.2 ms, 12 runs); 50 results | < 80 ms | Miss |
+| Search: `compute`, Rust filter, default limit 20 | median 359.8 ms (305.5–441.6 ms, 12 runs); 20 results | < 80 ms | Miss |
+| Search: `compute`, no filter, default limit 20 | median 630.8 ms (336.3–784.5 ms, 12 runs); 20 results | < 80 ms | Miss |
+
+The cold-index target and the common-keyword search target are not met in this measurement. The generated corpus is a heavy keyword case: every function shares the same documentation words and name prefix, so each common keyword matches the full symbol set. Indexing is sequential in Phase 1, and the corpus hit the 20,000-relationship write limit. The incremental targets and unique-symbol search target are met. The < 1.5 GB daemon target was not measured because no daemon exists.
 
 ## 8. Distribution
 

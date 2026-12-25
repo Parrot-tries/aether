@@ -217,7 +217,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 CI runs formatting, linting, and tests on Ubuntu, macOS, and Windows. Tests cover configuration layering and errors, schema migration and constraints, FTS5 synchronization, corrupt and newer databases, trial lifecycle and tamper detection, clock rollback, feature gates, CLI JSON envelopes and exit codes, extractor fixtures, repository discovery, incremental indexing, deletes, filters, stale-run recovery, and first-run guidance.
 
-No benchmarks exist yet. Performance targets (90 s cold index for 2 million lines, under 3 s incremental re-index, under 80 ms search, under 1.5 GB resident memory) and the planned measurement approach are recorded in [docs/architecture.md](docs/architecture.md). They are targets, not measured claims.
+A one-off Phase 1 release-CLI measurement on a generated 2,000,000-line repository is recorded in [docs/architecture.md](docs/architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s against a 90 s target) and common-keyword search (about 360–650 ms against an 80 ms target) missed their targets. These are baseline measurements, not guaranteed performance.
 
 ## Assumptions and current limits
 
