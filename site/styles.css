@@ -253,7 +253,8 @@ h1 {
 .terminal-body {
   margin: 0;
   padding: 20px 20px 22px;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
   font-family: var(--mono);
   font-size: 0.815rem;
   line-height: 1.75;
