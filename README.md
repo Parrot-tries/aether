@@ -1,5 +1,7 @@
 # Aether
 
+**Landing site:** <https://parrot-tries.github.io/aether/>
+
 **Local-first codebase intelligence for senior engineers and consultants.**
 
 Aether indexes your local Git repositories into a private, queryable knowledge graph and semantic index. It understands structure (symbols, imports, calls, inheritance) and meaning (local embeddings), across the languages you actually use. Core indexing and keyword search work fully offline; later phases follow the same local-first rule.
