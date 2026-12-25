@@ -85,9 +85,10 @@ The Phase 1 fixture tests create Git repositories and a plain folder in temporar
 
 Unit coverage added for repository discovery, safe FTS tokenization, generated-file heuristic, stale-run recovery, and extractor failure on syntax errors.
 
+CI on GitHub-hosted Ubuntu, macOS, and Windows runners passed on `main` after the repository was pushed to GitHub. The workflow runs the test matrix on all three systems plus a documentation build job.
+
 Not verified or not implemented in Phase 1:
 
-- CI on GitHub-hosted Ubuntu, macOS, and Windows runners has not run because the workspace is not a pushed Git repository.
 - MSVC linking on this machine (no Visual Studio linker installed); the GNU toolchain was used.
 - Performance targets: a one-off Phase 1 CLI measurement on a generated 2M-line repository is recorded in [architecture.md](architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms unchanged, 529.5 ms for one changed file) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s vs < 90 s) and common-keyword search (median 359.8–646.9 ms vs < 80 ms) missed their targets. No Criterion benchmark harness exists yet, and indexing is sequential.
 - Full index-transaction rollback under an injected mid-transaction failure (rollback behavior relies on SQLite transactions; stale-run recovery and failed initial-run status are tested).

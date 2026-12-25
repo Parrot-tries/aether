@@ -19,9 +19,10 @@ Verified on the development machine (Windows, Rust 1.100.1, `x86_64-pc-windows-g
 | `cargo build --release -p aether-cli` | Pass |
 | CLI smoke: `config init --root`, `validate`, `show`, `status`, `trial status`, `index`, `search`, JSON and human modes | Automated integration tests pass; manual release-binary smoke check passed |
 
+After the repository was pushed to GitHub, the CI workflow in `.github/workflows/ci.yml` ran and passed on `main` for the Ubuntu, macOS, and Windows test matrix and the documentation job.
+
 Not verified:
 
-- CI on GitHub-hosted Ubuntu, macOS, and Windows runners. The workflow is defined in `.github/workflows/ci.yml`, but it has not run yet because this workspace is not a pushed repository.
 - MSVC linking on this machine (no Visual Studio linker installed). MSVC-specific code paths are limited to standard library calls and are covered by the CI matrix when run.
 - Performance targets and benchmarks. No indexing code exists yet, so there is nothing to measure. Phase 4 hardening owns final measurements.
 - Desktop application, embeddings, analysis, reports, and subscription flows, which belong to later phases.
@@ -167,7 +168,7 @@ Not verified:
 - [x] Tests cover happy paths, empty state, corrupt state, invalid inputs, tamper detection, rollback, atomic replacement, and schema constraints.
 - [x] CI workflow defines all three operating systems and fails on formatting, lint, or test failure.
 - [x] Clippy runs with `-D warnings` in CI; formatting and tests are separate required steps.
-- [ ] Workflow has run successfully on GitHub-hosted runners (pending first push; outside Phase 0's local scope).
+- [x] Workflow has run successfully on GitHub-hosted runners after the repository was pushed to GitHub.
 
 ### 0.11 — Documentation and repository presentation
 
