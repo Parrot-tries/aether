@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aether — Local-first codebase intelligence</title>
+  <meta name="description" content="Aether indexes your local Git repositories into a private, searchable index. Core indexing and keyword search work fully offline. Free 90-day trial, no account required.">
+  <meta property="og:title" content="Aether — Local-first codebase intelligence">
+  <meta property="og:description" content="Know your codebase again. Private, offline indexing and search for senior engineers and consultants.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="#" aria-label="Aether home">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <rect x="2" y="2" width="28" height="28" rx="8" fill="#0f1c22" stroke="#2b4a52"/>
+            <path d="M16 7 L24 24 H20.6 L19.3 20.8 H12.7 L11.4 24 H8 Z M16 11.6 L13.8 17.8 H18.2 Z" fill="#5eead4"/>
+          </svg>
+        </span>
+        <span class="brand-name">Aether</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#why">Why</a>
+        <a href="#works">What works</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#start">Quick start</a>
+        <a href="https://github.com/Parrot-tries/aether" class="nav-github">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="pill"><span class="dot"></span> Phase 1 · Indexing and keyword search</p>
+          <h1>Know your codebase <span class="accent">again.</span></h1>
+          <p class="lede">
+            Aether indexes your local Git repositories into a private, queryable index.
+            It understands symbols, imports, calls, and inheritance across the languages you use.
+            Core indexing and keyword search work fully offline.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/Parrot-tries/aether">View on GitHub</a>
+            <a class="btn btn-ghost" href="https://github.com/Parrot-tries/aether/tree/main/docs">Read the docs</a>
+          </div>
+          <p class="fineprint">Open source core · Apache-2.0 · No account, email, or card to start</p>
+        </div>
+
+        <div class="terminal" aria-label="Example Aether commands">
+          <div class="terminal-bar">
+            <span class="tdot red"></span>
+            <span class="tdot yellow"></span>
+            <span class="tdot green"></span>
+            <span class="terminal-title">aether — local shell</span>
+          </div>
+          <pre class="terminal-body"><code><span class="prompt">$</span> aether config init --root ~/src
+<span class="prompt">$</span> aether index
+<span class="dim">  discovering repositories...</span>
+<span class="dim">  indexing · rust · typescript · python</span>
+<span class="ok">  done — index committed</span>
+<span class="prompt">$</span> aether search "rate limiting" --language rust
+<span class="dim">  RateLimiter   payments/src/limiter.rs:42</span>
+<span class="dim">  bucket        payments/src/bucket.rs:18</span>
+<span class="prompt">$</span> aether status --json
+<span class="ok">{"ok":true,"data":{"build_phase":"phase_1_indexing_and_search","trial":{"state":"active"}}}</span></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="why">
+      <div class="wrap">
+        <p class="eyebrow">Why Aether</p>
+        <h2>Stop re-discovering how your own systems work.</h2>
+        <p class="section-lede">Senior engineers and consultants lose hours finding answers that already exist in their own repositories. Aether answers from your index and shows the evidence. It does not invent findings that are not grounded in indexed files.</p>
+        <div class="card-grid four">
+          <article class="card">
+            <h3>Patterns across repos</h3>
+            <p>Where have we implemented rate limiting, retries, circuit breaking, caching, or auth middleware — and how do the approaches differ?</p>
+          </article>
+          <article class="card">
+            <h3>Shared technical debt</h3>
+            <p>Which services carry the same debt, and where do conventions diverge across languages?</p>
+          </article>
+          <article class="card">
+            <h3>Real architecture</h3>
+            <p>What is the architecture of these fourteen repositories, in a form a new engineer can read?</p>
+          </article>
+          <article class="card">
+            <h3>A path forward</h3>
+            <p>Where did I solve this years ago? What is the file-level path from a legacy service to TypeScript or Rust?</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="works">
+      <div class="wrap">
+        <p class="eyebrow">Current build</p>
+        <h2>What works today.</h2>
+        <p class="section-lede">This build is Phase 1. <code>config</code>, <code>index</code>, <code>search</code>, <code>status</code>, and <code>trial status</code> work with human and <code>--json</code> output.</p>
+        <div class="card-grid three">
+          <article class="card">
+            <span class="num">01</span>
+            <h3>Repository discovery</h3>
+            <p>Finds Git repositories under your roots or given paths. Respects <code>.gitignore</code> and <code>.aetherignore</code>. Optional plain folders.</p>
+          </article>
+          <article class="card">
+            <span class="num">02</span>
+            <h3>Rust, TypeScript, Python</h3>
+            <p>Tree-sitter extractors capture symbols, docs, imports, calls, inheritance, and containers. Files with syntax errors are rejected, never half-indexed.</p>
+          </article>
+          <article class="card">
+            <span class="num">03</span>
+            <h3>Incremental indexing</h3>
+            <p>Skips unchanged files by size and mtime, confirms with SHA-256, removes deleted files, and rebuilds with <code>--force</code>.</p>
+          </article>
+          <article class="card">
+            <span class="num">04</span>
+            <h3>Keyword search</h3>
+            <p>FTS5 search over names, qualified names, signatures, and docs. Filter by language, repository, kind, and limit.</p>
+          </article>
+          <article class="card">
+            <span class="num">05</span>
+            <h3>Transactional SQLite</h3>
+            <p>One transaction per repository, WAL mode, crash recovery, and stale-run cleanup. The last good index stays searchable.</p>
+          </article>
+          <article class="card">
+            <span class="num">06</span>
+            <h3>Local 90-day trial</h3>
+            <p>Starts only after the first successful index. No phone-home check. Tamper-evident token with clock-rollback handling.</p>
+          </article>
+        </div>
+
+        <div class="panel architecture" aria-label="How Aether is built">
+          <div class="arch-layer">
+            <span class="arch-label">Clients</span>
+            <div class="arch-items">
+              <span class="chip strong">aether CLI</span>
+              <span class="chip">Desktop app <em>Phase 3</em></span>
+            </div>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">↓</div>
+          <div class="arch-layer core">
+            <span class="arch-label">Open-source core · in-process Rust library · no network</span>
+            <div class="arch-items">
+              <span class="chip">Config</span>
+              <span class="chip">Discovery + indexer</span>
+              <span class="chip">Tree-sitter extractors</span>
+              <span class="chip">Keyword search</span>
+              <span class="chip">Trial + feature gate</span>
+            </div>
+          </div>
+          <div class="arch-arrow" aria-hidden="true">↓</div>
+          <div class="arch-layer">
+            <span class="arch-label">Local storage</span>
+            <div class="arch-items">
+              <span class="chip strong">SQLite · relational + FTS5 + vectors</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="later"><strong>Later phases:</strong> embeddings and semantic search, structural queries, reports, the desktop app, and commercial analysis. They are planned, not shipped.</p>
+      </div>
+    </section>
+
+    <section class="section" id="pricing">
+      <div class="wrap">
+        <p class="eyebrow">Pricing and trial</p>
+        <h2>Free for 90 days. Then $5.99/month for commercial features.</h2>
+        <p class="section-lede">The trial is fully local. No account, email, credit card, or payment method. Aether never phones home during the trial.</p>
+        <div class="price-grid">
+          <article class="price-card">
+            <h3>Open-source core</h3>
+            <p class="price">Free <span>forever</span></p>
+            <ul>
+              <li>Repository discovery and full or incremental indexing</li>
+              <li>Rust, TypeScript/TSX, and Python extraction</li>
+              <li>Keyword search with filters</li>
+              <li>Configuration, CLI, and docs</li>
+              <li>Apache-2.0 source code</li>
+            </ul>
+          </article>
+          <article class="price-card featured">
+            <span class="badge">Start here</span>
+            <h3>90-day trial</h3>
+            <p class="price">Free <span>for 90 days</span></p>
+            <ul>
+              <li>Full access to everything in this build</li>
+              <li>Starts at the first successful index commit</li>
+              <li>No account, email, or card</li>
+              <li>Only <code>aether index</code> can start the trial</li>
+              <li>Later indexes never reset an expired trial</li>
+            </ul>
+          </article>
+          <article class="price-card">
+            <h3>Commercial tier</h3>
+            <p class="price">$5.99 <span>/ month</span></p>
+            <ul>
+              <li>Technical debt and consistency analysis</li>
+              <li>Grounded docs and onboarding packs</li>
+              <li>Migration roadmaps and custom reports</li>
+              <li>Desktop application (planned)</li>
+              <li>Cancel easily</li>
+            </ul>
+          </article>
+        </div>
+        <p class="fineprint center">Planned commercial features are not in the current build. The repository contains only open-source code today.</p>
+      </div>
+    </section>
+
+    <section class="section alt" id="start">
+      <div class="wrap start-grid">
+        <div>
+          <p class="eyebrow">Quick start</p>
+          <h2>One binary. Local data. No service to run.</h2>
+          <p class="section-lede">Requires Rust 1.88 or newer. SQLite and the language parsers are built in. On Windows the binary is <code>target\release\aether.exe</code>.</p>
+          <ul class="check-list">
+            <li>JSON output on stdout, logs and progress on stderr</li>
+            <li>Exit codes: 0 success, 1 runtime failure, 2 usage or config error</li>
+            <li>Config at <code>~/.config/aether/config.toml</code>, data at <code>~/.local/share/aether</code></li>
+            <li>Override both with environment variables or flags</li>
+          </ul>
+        </div>
+        <div class="code-panel">
+          <div class="code-head">bash</div>
+          <pre><code>cargo build --release
+
+./target/release/aether config init --root ~/src
+./target/release/aether config validate
+./target/release/aether index
+./target/release/aether search "rate limiting" --language rust
+./target/release/aether status
+
+# Structured output for scripts
+./target/release/aether index --json
+./target/release/aether search RateLimiter --kind struct --json</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <a class="brand" href="#" aria-label="Aether home">
+          <span class="mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+              <rect x="2" y="2" width="28" height="28" rx="8" fill="#0f1c22" stroke="#2b4a52"/>
+              <path d="M16 7 L24 24 H20.6 L19.3 20.8 H12.7 L11.4 24 H8 Z M16 11.6 L13.8 17.8 H18.2 Z" fill="#5eead4"/>
+            </svg>
+          </span>
+          <span class="brand-name">Aether</span>
+        </a>
+        <p class="footer-note">Local-first codebase intelligence for senior engineers and consultants.</p>
+      </div>
+      <div class="footer-links">
+        <div>
+          <h4>Project</h4>
+          <a href="https://github.com/Parrot-tries/aether">Source code</a>
+          <a href="https://github.com/Parrot-tries/aether#readme">README</a>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/LICENSE">License</a>
+        </div>
+        <div>
+          <h4>Docs</h4>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/architecture.md">Architecture</a>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/configuration.md">Configuration</a>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/trial.md">Trial design</a>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/phase-1-plan.md">Phase 1 status</a>
+        </div>
+      </div>
+    </div>
+    <div class="wrap footer-bottom">
+      <span>© 2026 Aether · Apache-2.0</span>
+      <span>Phase 1 — indexing and keyword search</span>
+    </div>
+  </footer>
+</body>
+</html>
