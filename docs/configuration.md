@@ -29,7 +29,7 @@ Project discovery uses the nearest existing project file at the moment the comma
 | Configuration directory | `AETHER_CONFIG_DIR` | `--config-dir <DIR>` | `~/.config/aether` |
 | Data directory | `AETHER_DATA_DIR` | `--data-dir <DIR>` | `~/.local/share/aether` |
 
-CLI flags override environment variables. Relative override directories resolve against the current working directory. The global configuration file is always `<config-dir>/config.toml`. The default database is `<data-dir>/aether.db`, and trial state is under `<data-dir>/license/`.
+CLI flags override environment variables. Relative override directories resolve against the current working directory. The global configuration file is always `<config-dir>/config.toml`. The default database is `<data-dir>/aether.db`.
 
 Home is resolved from `HOME`, then `USERPROFILE`, then `HOMEDRIVE` + `HOMEPATH` on Windows. On every operating system Aether uses the same dot-directory layout, as required by the product definition.
 
@@ -121,7 +121,7 @@ color = "auto"
 | `watch` | boolean | `false` | `true` or `false`. Enable near-real-time incremental updates in daemon/watch mode. | Phase 4 |
 | `debounce_ms` | integer | `500` | `0..=60000` milliseconds. Quiet period before a watcher batch starts. | Phase 4 |
 
-An empty `roots` array is **valid** and produces a warning, not an error. This lets first-run `aether status` guide the user. `aether index` requires either at least one configured root or one or more positional paths; otherwise it exits with code 2 and starts no trial.
+An empty `roots` array is **valid** and produces a warning, not an error. This lets first-run `aether status` guide the user. `aether index` requires either at least one configured root or one or more positional paths; otherwise it exits with code 2.
 
 ### `[storage]`
 
@@ -180,9 +180,9 @@ Logs are written to **stderr** in every format so stdout remains clean for resul
 ## 4. Keys that are intentionally absent
 
 - **Telemetry keys.** This build has no telemetry and no network code. Adding a telemetry key before a reviewed, anonymous, opt-in implementation would promise behavior that does not exist.
-- **Network or update keys.** The trial never phones home. An optional user-initiated update check will add its own explicit configuration when implemented, with no effect on the trial.
-- **Trial or license keys.** Trial length, grace periods, and feature gates are code constants and signed tokens, not user-editable configuration. Editing TOML must never unlock features.
-- **Analysis thresholds.** Advanced analytics rules belong to the commercial tier. Their parameters will live in versioned rule configuration when those rules exist, so a stale config key cannot silently disable a required grounding check.
+- **Network or update keys.** No network code exists in the workspace. An optional user-initiated update check would need explicit configuration when implemented.
+- **Paid-plan keys.** Aether has no paid plan, trial, subscription, or license key. Every feature is available without one, so there is nothing to configure or unlock.
+- **Analysis thresholds.** Advanced analytics rules belong to later phases. Their parameters will live in versioned rule configuration when those rules exist, so a stale config key cannot silently disable a required grounding check.
 - **Search ranking weights.** They arrive with the hybrid ranking engine in Phase 2 if user tuning is justified by evidence.
 
 ## 5. Validation and errors
@@ -230,7 +230,7 @@ aether status
 ### `config show`
 
 - Prints the effective configuration as TOML.
-- Human output is valid TOML: source files, database path, trial directory, and warnings are appended as comments.
+- Human output is valid TOML: source files, database path, and warnings are appended as comments.
 - `--json` data: `{ "config", "sources", "warnings", "paths" }`. `sources` is ordered from lowest to highest precedence; each entry has `{ "scope": "global" | "project", "path" }`.
 
 ### `config validate`
@@ -241,7 +241,7 @@ aether status
 
 ### `status`
 
-- Opens or creates the database (applying schema v1), reads counts, and inspects trial state without writing trial files.
+- Opens or creates the database (applying schema v1) and reads counts without writing files.
 - No roots configured -> `warnings[0].key == "index.roots"` and `next_steps` contains the `config init --root` guidance.
 - With roots configured but no indexed repository, `next_steps` points to `aether index`. With an indexed repository, `next_steps` is empty.
 - Phase 1 reports `build_phase = "phase_1_indexing_and_search"`, `capabilities.indexing = true`, `capabilities.search = true`, and `capabilities.reports = false`.
@@ -249,28 +249,28 @@ aether status
 ### `index`
 
 - `aether index [PATH ...] [--force] [--json]` indexes configured roots, or the positional paths instead of configured roots. Relative paths resolve from the current directory and must be readable directories.
-- Progress and warnings go to stderr. Human output summarizes each repository (mode, files written/unchanged/removed/failed, skipped counts, symbols, relationships) and the trial state. JSON data contains `report` (repository reports, top-level warnings, duration) plus `trial` and, only when trial start failed after a committed index, `trial_error`.
-- No roots/paths or no discovered repositories exits `2` (`index_error`) and does not start the trial.
+- Progress and warnings go to stderr. Human output summarizes each repository (mode, files written/unchanged/removed/failed, skipped counts, symbols, relationships). JSON data contains `report` (repository reports, top-level warnings, duration).
+- No roots/paths or no discovered repositories exits `2` (`index_error`).
 
 ### `search`
 
 - `aether search QUERY [--limit N] [--language LANGUAGE] [--repo REPO] [--kind KIND] [--json]` runs FTS5 keyword search over indexed symbols.
 - JSON data: `{ "query", "limit", "results" }`. Human output lists ranked symbols with kind, path, line range, score, language, repository, signature, and documentation snippet.
-- Unknown language or kind, a limit outside `1..=max_limit`, or a query with no alphanumeric tokens exits `2` (`search_error`). Searching before any index succeeds with an empty result list and starts no trial.
+- Unknown language or kind, a limit outside `1..=max_limit`, or a query with no alphanumeric tokens exits `2` (`search_error`). Searching before any index succeeds with an empty result list.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Runtime failure: storage/commit failure, I/O, logging, license-state access |
+| `1` | Runtime failure: storage/commit failure, I/O, or logging |
 | `2` | Invalid configuration, invalid CLI value, no roots/repositories for index, or invalid search query/filter/limit |
 
 ## 7. Security notes
 
 - Do not put secrets in configuration. Aether needs none.
 - `embeddings.provider` is restricted to `local`; configuration cannot turn on a remote model.
-- Trial and license state never live in configuration and cannot be unlocked from TOML.
+- Aether has no trial, subscription, or license-key state; all features are free without an activation step.
 - The project-local file affects only commands run from that project tree. It is read-only input; Aether never edits it automatically.
 - `config init` writes only the global file. It does not create project files or modify repositories.
 

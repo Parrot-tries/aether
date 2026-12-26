@@ -366,14 +366,14 @@ h2 {
 }
 .later strong { color: var(--text); font-weight: 600; }
 
-/* Pricing */
-.price-grid {
+/* Free and open source */
+.free-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
   align-items: stretch;
 }
-.price-card {
+.free-card {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -382,7 +382,7 @@ h2 {
   border-radius: var(--radius);
   background: var(--panel);
 }
-.price-card.featured {
+.free-card.featured {
   border-color: var(--accent-line);
   background: var(--accent-surface);
 }
@@ -400,39 +400,39 @@ h2 {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
-.price-card h3 {
+.free-card h3 {
   margin: 0 0 10px;
   font-size: 0.92rem;
   color: var(--muted);
   font-weight: 550;
 }
-.price {
+.free-value {
   margin: 0 0 18px;
   font-size: 2rem;
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.1;
 }
-.price span {
+.free-value span {
   font-size: 0.85rem;
   font-weight: 500;
   letter-spacing: 0;
   color: var(--dim);
 }
-.price-card ul {
+.free-card ul {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
   gap: 9px;
 }
-.price-card li {
+.free-card li {
   position: relative;
   padding-left: 20px;
   color: var(--muted);
   font-size: 0.88rem;
 }
-.price-card li::before {
+.free-card li::before {
   content: "";
   position: absolute;
   left: 2px;
@@ -568,7 +568,7 @@ h2 {
   .nav-links { gap: 16px; font-size: 0.86rem; }
   .nav-links a:not(.nav-github) { display: none; }
   .section { padding: 62px 0; }
-  .price-grid { grid-template-columns: 1fr; }
+  .free-grid { grid-template-columns: 1fr; }
   .card-grid.four, .card-grid.three { grid-template-columns: 1fr; }
   .footer-links { gap: 36px; }
   .terminal-body { font-size: 0.74rem; padding: 16px; }

@@ -2,7 +2,7 @@
 //!
 //! This crate owns configuration discovery, path resolution, repository
 //! discovery, incremental indexing, keyword search, and transactional SQLite
-//! storage. It contains no network code and no commercial feature logic.
+//! storage. It contains no network code and no payment or license-gate logic.
 
 #![forbid(unsafe_code)]
 

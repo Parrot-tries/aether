@@ -6,10 +6,10 @@
 ## 1. Product constraints that shape the design
 
 1. **Local-first and private.** Indexing, storage, extraction, search, analysis, and reports run on the user's machine. No core code opens a network connection. No source text, repository name, path, or embedding leaves the machine unless the user enables a future opt-in feature and confirms it. No such feature exists in this build.
-2. **Offline trial.** The trial starts locally at the first successful index commit. There is no account service and no phone-home check during the trial.
+2. **Free and open source.** Every current and planned feature is free and open source under Apache-2.0. There is no trial, paid tier, account service, payment code, license key, or feature gate.
 3. **Never corrupt the index.** Schema changes and searchable index writes use SQLite transactions. Derived artifacts that cannot fit in one transaction (embeddings) are written in idempotent batches after the structural commit.
 4. **Fast enough to feel invisible.** Targets: cold index of 2 million lines under 90 s, incremental re-index under 3 s, common search under 80 ms, resident indexer/daemon under 1.5 GB.
-5. **Understandable years later.** Open-source code uses ordinary Rust, SQLite, TOML, and Markdown. The commercial tier adds separate crates; it does not fork the core.
+5. **Understandable years later.** All code uses ordinary Rust, SQLite, TOML, and Markdown. Planned features live in the same open-source workspace rather than a separate paid or commercial fork.
 6. **Grounded output.** Analysis and reports cite indexed rows (file, symbol, line, rule, evidence). A missing extractor or stale embedding is reported as missing, never as an empty successful result.
 
 ## 2. System context
@@ -24,11 +24,6 @@ flowchart LR
     Engine --> Git["Local Git repositories (metadata via libgit2 planned)"]
     Engine --> Worker["Python embedding worker (Phase 2)"]
     Engine --> FS["Configured roots + .gitignore/.aetherignore"]
-    Commercial["Commercial crates (Phase 2+)"]
-    Desktop --> Commercial
-    CLI -. "trial gate only" .-> Commercial
-    Commercial --> Engine
-    Commercial --> DB
 ```
 
 Only two client families exist: the command-line tool and the desktop application. Both call the same Rust library. There is no daemon required for normal CLI use. A long-running watcher/daemon can be added for near-real-time updates; it uses the same database with WAL concurrency and one writer at a time.
@@ -42,8 +37,8 @@ aether/
 ├── Cargo.toml                         # Workspace members, shared dependency versions, MSRV, lints, release profile
 ├── Cargo.lock                         # Reproducible binaries
 ├── rustfmt.toml                       # Formatting contract
-├── LICENSE                            # Apache-2.0 for open-source crates
-├── README.md                          # Product overview, quick start, status, open-core boundary
+├── LICENSE                            # Apache-2.0
+├── README.md                          # Product overview, quick start, status, free software scope
 ├── .github/workflows/
 │   ├── ci.yml                         # now: fmt, clippy, tests on Linux/macOS/Windows, doc presence
 │   └── release.yml                    # Phase 4: cross-platform binaries, checksums, signing, Homebrew, WinGet
@@ -52,7 +47,6 @@ aether/
 │   ├── architecture.md                # now: this document
 │   ├── schema-v1.md                   # now: schema, invariants, transactions, full DDL
 │   ├── configuration.md               # now: every key and path rule
-│   ├── trial.md                       # now: token format, lifecycle, edge cases, subscription design
 │   ├── phase-0-plan.md                # now: historical foundation tasks and acceptance criteria
 │   ├── phase-1-plan.md                # now: Phase 1 scope, verification, and known limits
 │   └── adr/                           # Phase 1+: short decision records for later architecture changes
@@ -103,15 +97,7 @@ aether/
 │   │       ├── lua.rs                 # Phase 3 (Tier 2): functions, tables/modules, require
 │   │       ├── go.rs                  # Phase 4 (Tier 2): packages, functions, methods, structs, interfaces
 │   │       └── tests/fixtures/        # Phase 1+: small source files with expected symbol/edge snapshots
-│   ├── aether-license/                # now: open-source trial and feature-gate primitives
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── lib.rs                 # now: public exports, compile-time vendor public key slot
-│   │       ├── error.rs               # now: license state errors
-│   │       ├── feature.rs             # now: centralized Feature catalog and FeatureGate
-│   │       ├── trial.rs               # now: install identity, Ed25519 trial token, clock rules, atomic storage
-│   │       └── subscription.rs        # Phase 3: vendor-signed subscription verifier, offline grace, renewals
-│   ├── aether-reports/                # Phase 2: open-source basic report generator
+│   ├── aether-reports/                # Phase 2: open-source reports, grounded docs, onboarding packs, roadmaps, templates
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs                 # ReportData in, rendered bytes out; evidence references required
@@ -128,17 +114,16 @@ aether/
 │   │   │   └── commands/
 │   │   │       ├── mod.rs             # now: CommandContext and shared path view
 │   │   │       ├── config.rs          # now: init/show/validate
-│   │   │       ├── status.rs          # now: setup, storage, and trial overview
-│   │   │       ├── trial.rs           # now: trial status and shared rendering
-│   │   │       ├── index.rs           # now: real index command and post-commit trial start
+│   │   │       ├── status.rs          # now: setup, storage, and build overview
+│   │   │       ├── index.rs           # now: real index command
 │   │   │       ├── search.rs          # now: real keyword search command
 │   │   │       ├── similar.rs         # Phase 1/2: find similar symbols/files
-│   │   │       ├── analyze.rs         # Phase 2: debt and consistency analysis (commercial gate)
-│   │   │       ├── report.rs          # Phase 2: Markdown/JSON reports (premium templates when gated)
+│   │   │       ├── analyze.rs         # Phase 2: debt and consistency analysis
+│   │   │       ├── report.rs          # Phase 2: Markdown/JSON reports and templates
 │   │   │       └── daemon.rs          # Phase 4: foreground watch/index service
 │   │   └── tests/
 │   │       ├── cli.rs                 # now: end-to-end binary tests (Phase 0 setup/status/search-before-index)
-│   │       └── phase1.rs              # now: fixture-repository indexing, search, incremental, and trial tests
+│   │       └── phase1.rs              # now: fixture-repository indexing, search, and incremental tests
 ├── python/
 │   └── aether-intelligence/           # Phase 2: open-source local embedding worker
 │       ├── pyproject.toml             # uv-managed package, pinned dependencies and lockfile
@@ -148,16 +133,14 @@ aether/
 │       │   ├── embedder.py            # model loading in memory, batching, deterministic vector encoding
 │       │   └── models.py              # local model paths and allowed-model validation; no implicit downloads
 │       └── tests/                     # protocol fixtures, batching, error responses
-├── commercial/                        # Phase 2+: separately licensed; never imported by open-source crates
+├── planned/                           # Phase 2+: planned open-source crates and apps
 │   ├── aether-analysis/               # Advanced rules: debt, cross-language consistency, hotspots
 │   │   ├── src/rules/                 # one module per rule family, each rule emits rule_id + evidence
 │   │   └── tests/fixtures/            # multi-repository polyglot fixtures with expected findings
-│   ├── aether-premium-reports/        # Grounded docs, onboarding packs, migration roadmaps, custom templates
-│   │   └── src/templates/             # user-selectable templates; all claims reference index evidence
 │   ├── aether-team/                   # Team seats, optional sync/enrollment; opt-in only, never core-required
 │   └── aether-desktop/                # Tauri 2 shell + TypeScript frontend
 │       ├── src-tauri/
-│       │   ├── Cargo.toml             # Links aether-core, aether-license, commercial analysis/reports crates
+│       │   ├── Cargo.toml             # Links aether-core and planned open-source crates
 │       │   ├── tauri.conf.json        # Window, CSP, bundle, updater settings
 │       │   ├── capabilities/          # Tauri allowlist: only the commands the UI needs
 │       │   └── src/
@@ -169,7 +152,7 @@ aether/
 │           ├── main.ts                # Bootstrap, router, global keyboard map
 │           ├── api.ts                 # Typed Tauri invoke wrappers and event subscriptions
 │           ├── state.ts               # Small observable store; no heavy framework requirement
-│           ├── views/                 # Search, repository, symbol, trial, report, settings views
+│           ├── views/                 # Search, repository, symbol, report, settings views
 │           ├── components/            # Dense tables, filter bars, command palette, progress views
 │           ├── graph/                 # Canvas/WebGL relationship graph renderer for large graphs
 │           └── styles/                # Dark-first tokens, spacing, focus states
@@ -185,16 +168,14 @@ aether/
 
 | Crate | Why it is separate | Dependency direction |
 |---|---|---|
-| `aether-core` | The engine must be usable by the CLI, desktop shell, tests, and commercial crates without depending on any frontend. It owns configuration, storage, indexing, and query logic. | Depends on `aether-extractors` only. It does not depend on `aether-license` because core APIs never consult the trial gate. |
+| `aether-core` | The engine must be usable by the CLI, desktop shell, tests, and planned crates without depending on any frontend. It owns configuration, storage, indexing, and query logic. | Depends on `aether-extractors` only. It contains no payment or license-gate logic. |
 | `aether-extractors` | Parsers change often and carry heavy parser dependencies. Keeping them behind a narrow trait lets parsers evolve, be fixture-tested, and be added without touching storage or CLI code. | Depends on no Aether crate. Core depends on it, never the reverse. |
-| `aether-license` | Trial/subscription logic and the feature catalog must be the single decision point for gating. It is small, auditable, and has no database, CLI, or network dependency. | Depends on no Aether crate. CLI, core orchestration, and commercial crates may depend on it. |
-| `aether-reports` | Basic report rendering is open source and useful without the CLI. Separating it from premium templates keeps the open-core boundary explicit. | Depends on core report data types. Commercial premium reports may depend on it. |
+| `aether-reports` | Report rendering is open source and useful without the CLI. Basic reports plus grounded docs, onboarding packs, roadmaps, and templates share one grounded data model. | Depends on core report data types. |
 | `aether-cli` | The binary is a thin adapter: parse arguments, call core, format output, map errors to exit codes. It contains no indexing, query, or analysis logic. | Depends on open-source crates only. |
 | `python/aether-intelligence` | Embedding stacks and model runtimes change faster than Rust APIs. A managed local worker isolates Python dependencies, keeps them out of the global environment, and can be absent while core features still work. | Spoken to over stdio; no import of Aether Rust crates. |
-| `commercial/aether-analysis` | Advanced rules are the commercial product surface. Keeping them out of core makes the open-core boundary enforceable at the dependency graph level. | Depends on core, extractors, license. |
-| `commercial/aether-premium-reports` | Grounded docs, onboarding packs, roadmaps, and custom templates are commercial. | Depends on core, reports, license, analysis. |
-| `commercial/aether-team` | Multi-seat and optional sync can never become a core requirement. | Depends on license and core read APIs only when explicitly enabled. |
-| `commercial/aether-desktop` | Tauri plus frontend build tooling should not slow down core or CLI builds. It is a client of the library, not a source of engine logic. | Depends on core, license, and commercial crates. Open-source crates never depend on it. |
+| `planned/aether-analysis` | Advanced rules are part of the free open-source product. Keeping them in a separate planned crate keeps dependencies clear. | Depends on core and extractors. |
+| `planned/aether-team` | Multi-seat and optional sync can never become a core requirement. | Depends on core read APIs only when explicitly enabled. |
+| `planned/aether-desktop` | Tauri plus frontend build tooling should not slow down core or CLI builds. It is a client of the library, not a source of engine logic. | Depends on core and planned open-source crates. |
 
 There is deliberately no `aether-engine` crate. The indexing and query modules in `aether-core` are cohesive with storage and configuration; splitting them into a fourth core crate would add version and visibility friction without a current benefit. If compile times or a future public plugin API justify a split, `index/` and `query/` can move behind an unchanged public API.
 
@@ -206,16 +187,16 @@ There is deliberately no `aether-engine` crate. The indexing and query modules i
 - **`output.rs` vs command code.** JSON envelopes, broken-pipe handling, error reporting, and timestamp formatting stay consistent across commands when they live in one place.
 - **IR in `aether-extractors`.** The extractor crate defines the exchange format so it does not depend on storage. Core maps IR rows into SQLite and resolves edges across files.
 
-## 4. Open-source versus commercial boundary
+## 4. Free and open-source project rules
 
 Rules enforced in review and CI:
 
-1. Open-source crates (`crates/*` and `python/aether-intelligence`) must not depend on anything under `commercial/`.
-2. Open-source crates must not contain network clients, telemetry, analytics, account code, or payment code. The core path is offline.
-3. Commercial crates depend on open-source crates and call the centralized `FeatureGate`. Gating decisions use `Feature`, never ad-hoc strings.
-4. Core features never consult the trial gate: `CoreIndex`, `CoreSearch`, and `CoreReports` are always allowed.
-5. Advanced analysis rules and premium templates never move into core to simplify a build. If an open-source contributor needs a hook, add a neutral data/API hook in core, not a rule.
-6. The trial token library stays in the open-source tree because it runs locally, contains no vendor private key, and is needed for calm trial behavior. The paid-license **public** verification key is injected at release build time.
+1. All crates and planned modules are open source under Apache-2.0. There is no paid tier, trial, subscription, or feature gate.
+2. No crate contains network clients, telemetry, analytics, account code, payment code, or license-key checks. The core path is offline.
+3. Every feature is available without a license, account, or activation step.
+4. There is no feature-gate code to consult because every capability is free.
+5. Advanced analysis rules and rich reports are part of the same open-source project. Contributors add neutral data/API hooks in core where needed.
+6. Do not add trial state, license files, signing keys, or payment configuration to the workspace.
 
 ## 5. Component responsibilities and flows
 
@@ -261,7 +242,7 @@ Details: [schema-v1.md](schema-v1.md). Key guarantees:
 - A lightweight `index_runs` row is committed before extraction so an interrupted run is visible for diagnostics, and its heartbeat is refreshed in a short statement while scanning. The repository data itself changes only in the main transaction. Stale runs (heartbeat older than 120 seconds) are marked `failed` by `recover_stale_runs` at the start of the next index invocation.
 - Embeddings are derived data, committed in idempotent batches after the structural transaction. Each batch verifies that the owner still exists and has the same content hash. A crash leaves structural data valid and some embeddings missing; a catch-up job fills gaps.
 - Soft deletion uses `deleted_at`. Garbage collection hard-deletes after a retention window (planned default: 30 days) in batches. Cascades and FTS triggers remove dependent rows.
-- Atomic file writes (temporary sibling, `sync_all`, rename) are used for configuration and license state. SQLite handles database atomicity itself.
+- Atomic file writes (temporary sibling, `sync_all`, rename) are used for configuration files. SQLite handles database atomicity itself.
 
 ### 5.5 Query engine (Phase 1 keyword implemented; structural and hybrid planned)
 
@@ -281,19 +262,19 @@ Target hybrid ranking weights are keyword 0.45, structural 0.35, semantic 0.20; 
 
 Vector baseline: exact cosine scan in Rust over filtered rows. For a laptop collection in the target range this is expected to fit the 80 ms budget for typical candidate sets, but this must be measured. If filtered scans exceed budget, add an ANN index or `sqlite-vec` as an additive migration; the owning columns and blob format remain valid.
 
-### 5.6 Analysis engines (commercial, Phase 2+)
+### 5.6 Analysis engines (open source, Phase 2+)
 
-- Advanced rules live in `commercial/aether-analysis`. Each rule has a stable `rule_id`, declares required evidence, and emits zero or more findings with `evidence_json` and exact locations.
+- Advanced rules live in the planned `aether-analysis` crate. Each rule has a stable `rule_id`, declares required evidence, and emits zero or more findings with `evidence_json` and exact locations.
 - Technical debt detectors use measurable signals already in the schema: complexity proxies, file length, duplication of embeddings/high similarity clusters, unresolved edge ratios, outdated patterns defined by explicit rules, and Git churn where history is enabled.
 - Cross-language consistency rules compare capability patterns (for example rate limiting, retry, auth middleware) detected by rule-specific extractor hooks or queries. They report differences with file and line references.
 - Findings are stored per analysis run. Reruns create a new run; `(run_id, finding_key)` is unique. `finding_key` is deterministic from rule, location, and evidence so trends can be compared.
 - Architecture extraction reads repositories, symbols, and resolved relationships to produce graph data for diagrams. It does not parse source again unless a rule requires additional syntax the index lacks.
 - Migration roadmaps are generated by a rule set that maps legacy constructs to target-language equivalents and lists concrete files/symbols. Every item cites indexed evidence; unindexed or unsupported files are listed as gaps.
 
-### 5.7 Report generator (basic Phase 2 open source; premium commercial)
+### 5.7 Report generator (Phase 2, open source)
 
-- `aether-reports` renders basic Markdown and JSON from `ReportData` produced by core queries. JSON report documents carry a schema version and tool version.
-- Premium reports and custom templates live in `commercial/aether-premium-reports`. They may render richer formats, but they consume the same grounded data model.
+- `aether-reports` renders Markdown and JSON from `ReportData` produced by core queries. JSON report documents carry a schema version and tool version.
+- Grounded docs, onboarding packs, migration roadmaps, and custom templates live in the same open-source crate. They may render richer formats, but they consume the same grounded data model.
 - Grounding rule: a report section that summarizes code must carry explicit references (repository, file, symbol, line range, rule/evidence ids). If data is missing or stale, the report says so.
 
 ### 5.8 CLI (Phase 1 surface)
@@ -303,18 +284,19 @@ Vector baseline: exact cosine scan in Rust over filtered rows. For a laptop coll
 - Exit codes: 0 success, 1 runtime/storage/commit failure, 2 usage/config, no-root/no-repository, or invalid search input. Exit code 3 (`not_implemented`) was removed in Phase 1 once `index` and `search` became real commands.
 - Logs go to stderr; only results go to stdout. Broken stdout pipes are treated as success.
 - Human output is calm and plain. Color is used only by the logging layer, only when enabled, and respects `NO_COLOR`.
-- `aether index` prints start/finish progress and warnings on stderr and sends progress events through a library callback. `--json` output remains one final object on stdout; progress never writes to stdout. The trial starts only after at least one repository commits successfully. If the trial write fails after a successful commit, the index stays valid and JSON carries `trial_error` (human output prints a warning); the next successful index retries.
+- `aether index` prints start/finish progress and warnings on stderr and sends progress events through a library callback. `--json` output remains one final object on stdout; progress never writes to stdout.
+- Every command is available without a trial, account, license key, or feature gate.
 
-### 5.9 Desktop shell (commercial, Phase 3)
+### 5.9 Desktop shell (open source, Phase 3)
 
-**Communication choice: in-process shared Rust library plus Tauri IPC.** The Tauri Rust backend links `aether-core`, `aether-license`, and commercial crates directly. The TypeScript frontend calls typed Tauri commands with `invoke` and receives progress through Tauri events.
+**Communication choice: in-process shared Rust library plus Tauri IPC.** The Tauri Rust backend links `aether-core` and planned open-source crates directly. The TypeScript frontend calls typed Tauri commands with `invoke` and receives progress through Tauri events.
 
 Why this choice:
 
 - No localhost TCP listener, no CORS policy, no bearer token to leak, and no extra attack surface.
 - One binary bundle and one set of DTOs. There is no protocol drift between a sidecar API and the core.
 - Long jobs run on Tauri's blocking worker pool; progress events use channels/events. The UI never blocks its main thread on indexing.
-- The desktop and CLI use identical transactions, feature gates, and error types.
+- The desktop and CLI use identical transactions and error types.
 
 Trade-off: the desktop links the engine, so a CLI-only update does not update the desktop engine unless the app or a shared engine artifact is updated. Phase 4 packaging can optionally ship a small `aetherd` using the same library over named pipes if watch-mode sharing across processes becomes important. It is not required for Phase 3.
 
@@ -338,7 +320,7 @@ Dependency isolation: `python/aether-intelligence/pyproject.toml` plus a lockfil
 - **Writers:** one SQLite write transaction at a time; `BEGIN IMMEDIATE` avoids upgrade deadlocks. `busy_timeout_ms` handles a second process (CLI plus desktop or daemon). Within a process, a single writer queue serializes repository commits.
 - **Readers:** WAL snapshot readers do not block the writer and see the last committed index. A search during indexing sees either the old repository state or the new one, never a mix.
 - **Parallelism:** Phase 1 reads, hashes, and extracts changed files in parallel on a bounded `index.workers` thread pool (`0` selects available parallelism); database writes stay on one thread. Embedding inference will run in the Python worker while Rust continues extracting other repositories.
-- **Crash recovery:** at the start of the next index invocation, `index_runs` rows left in `running` with a heartbeat older than 120 seconds are marked `failed` with an interruption message, and affected repositories return to `ready` (or become `failed` if never indexed). Repository rows and all searchable child rows are only changed in the main transaction, so the previous good index is intact. License and configuration writes use atomic rename. SQLite handles WAL recovery on open.
+- **Crash recovery:** at the start of the next index invocation, `index_runs` rows left in `running` with a heartbeat older than 120 seconds are marked `failed` with an interruption message, and affected repositories return to `ready` (or become `failed` if never indexed). Repository rows and all searchable child rows are only changed in the main transaction, so the previous good index is intact. Configuration writes use atomic rename. SQLite handles WAL recovery on open.
 - **Errors:** library errors are typed with `thiserror`; user-facing messages name the path and key or operation and say what to do next. No `unwrap` or `expect` on user-controlled or fallible paths. Integer parsing, I/O, crypto, and external input all return errors.
 - **Concurrent modification:** the hash and size stored for a file come from the bytes actually read; the stored mtime comes from the stat taken before reading. If a file changes between stat and read, the next incremental pass sees a stat mismatch, reads the file, and either re-extracts it or reconciles size/mtime when the hash already matches.
 - **Permission and lock errors:** a root or file that cannot be read produces a per-path warning/skip with the OS error; if a root itself is unusable at startup, configuration validation or the run report fails clearly. Database open failures are fatal for commands that need storage and are never reported as an empty index.
@@ -412,7 +394,7 @@ These were the pre-optimization baseline measurements: the cold-index and common
 
 ## 8. Distribution
 
-- **CLI:** `cargo build --release` produces one binary. `rusqlite` uses bundled SQLite, so no system SQLite is required. Tree-sitter grammars are statically linked. `ring`/OpenSSL are not used; Ed25519 is pure Rust. The result is nearly static and has no Python or Node runtime requirement for the open-source core.
+- **CLI:** `cargo build --release` produces one binary. `rusqlite` uses bundled SQLite, so no system SQLite is required. Tree-sitter grammars are statically linked. `ring`/OpenSSL are not used. The result is nearly static and has no Python or Node runtime requirement for the core.
 - **Targets:** Linux x86_64 and aarch64, macOS x86_64 and Apple Silicon, Windows x86_64. Phase 4 adds release artifacts, checksums, and package manager manifests.
 - **Desktop:** Tauri 2 uses the operating system webview, so the bundle stays much smaller than an Electron app and shares the Rust engine.
 - **Python:** only needed for semantic embeddings. Shipped or installed separately into the Aether data directory; never a global dependency.
@@ -422,9 +404,8 @@ These were the pre-optimization baseline measurements: the cold-index and common
 1. **SQLite is sufficient for the target scale.** WAL plus one writer fits a single-user/consultant collection of repositories and keeps deployment trivial. If write concurrency or vector indexing outgrows it, redb or an ANN sidecar can be evaluated behind storage traits; no migration is planned yet because there is no evidence it is needed.
 2. **Exact vector search is the Phase 2 baseline.** It avoids native ANN dependencies and keeps the database self-contained. Latency must be measured before deciding whether an ANN index is needed.
 3. **One transaction per repository is the atomic unit.** Very large monorepos make that transaction large, but WAL readers stay available and the previous snapshot remains valid on rollback. Chunking inside a repository would expose partial state and is rejected unless a future repository size proves the transaction unmanageable.
-4. **Embeddings are eventually consistent with structural data.** This is the price of not holding a write lock during model inference. Results expose embedding freshness so semantic gaps are visible, not silent.
-5. **Local trial tokens cannot stop a determined owner from resetting state.** The design detects casual tampering and prevents isolated file edits; stopping full local-state resets would require a server, which violates the no-phone-home trial rule.
-6. **The desktop uses Tauri IPC, not a local HTTP API.** This reduces attack surface and glue code at the cost of coupling the UI release to the bundled engine.
-7. **The core stays synchronous internally.** Tokio is added only where I/O-bound concurrency clearly benefits (for example a future daemon with many watchers or a refreshable update check). Indexing is CPU-bound and uses a bounded standard thread pool; async syntax would add complexity without throughput.
-8. **No telemetry in this build.** If crash/usage telemetry is ever added, it will be off by default, anonymous, and limited to crash metadata and feature counters. It will never include file names, repository names, paths, code, or vectors.
-9. **The dot-directory layout is uniform across operating systems.** `~/.config/aether` and `~/.local/share/aether` are used everywhere, as specified by the product brief, rather than `%APPDATA%` and `~/Library/Application Support`. Environment variables and flags exist for users who want different locations.
+4. **Embeddings are eventually consistent with structural data.** This is the trade-off of not holding a write lock during model inference. Results expose embedding freshness so semantic gaps are visible, not silent.
+5. **The desktop uses Tauri IPC, not a local HTTP API.** This reduces attack surface and glue code at the cost of coupling the UI release to the bundled engine.
+6. **The core stays synchronous internally.** Tokio is added only where I/O-bound concurrency clearly benefits (for example a future daemon with many watchers or a refreshable update check). Indexing is CPU-bound and uses a bounded standard thread pool; async syntax would add complexity without throughput.
+7. **No telemetry in this build.** If crash/usage telemetry is ever added, it will be off by default, anonymous, and limited to crash metadata and feature counters. It will never include file names, repository names, paths, code, or vectors.
+8. **The dot-directory layout is uniform across operating systems.** `~/.config/aether` and `~/.local/share/aether` are used everywhere, as specified by the product brief, rather than `%APPDATA%` and `~/Library/Application Support`. Environment variables and flags exist for users who want different locations.

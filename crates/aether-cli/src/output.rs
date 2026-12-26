@@ -7,8 +7,6 @@
 use std::io::{self, Write};
 
 use serde::Serialize;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use crate::app::AppError;
 
@@ -78,16 +76,6 @@ pub fn report_error(error: &AppError, json: bool) {
     }
 }
 
-/// Format a Unix timestamp as UTC RFC 3339, or as a raw number if out of range.
-pub fn format_utc(timestamp: i64) -> String {
-    match OffsetDateTime::from_unix_timestamp(timestamp) {
-        Ok(value) => value
-            .format(&Rfc3339)
-            .unwrap_or_else(|_| timestamp.to_string()),
-        Err(_) => timestamp.to_string(),
-    }
-}
-
 fn write_stdout(text: &str) -> Result<(), AppError> {
     let mut stdout = io::stdout().lock();
     match stdout
@@ -100,21 +88,5 @@ fn write_stdout(text: &str) -> Result<(), AppError> {
             action: "write to stdout",
             source,
         }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_epoch_and_known_timestamp() {
-        assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
-        assert_eq!(format_utc(1_800_000_000), "2027-01-15T08:00:00Z");
-    }
-
-    #[test]
-    fn invalid_timestamp_falls_back_to_number() {
-        assert_eq!(format_utc(i64::MAX), i64::MAX.to_string());
     }
 }

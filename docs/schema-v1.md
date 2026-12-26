@@ -226,7 +226,7 @@ The atomic unit for searchable state is one repository's main transaction. Extra
    - For files that disappeared or could not be read/decoded/extracted in this pass: set `files.deleted_at` and soft-delete their symbols, then delete their embeddings. Their incoming edges from other files remain and are filtered by active-row joins. File-level extraction failures are warnings and do not roll back other files; the previous active rows for a file that now fails are removed so search does not serve stale symbols.
    - Mark the `index_runs` row `completed` with counters and `finished_at = heartbeat_at`.
    - `COMMIT`.
-4. **After commit:** the CLI calls `LicenseManager::start_if_needed(now)` only when at least one repository committed. Existing tokens (active, expired, or invalid) are never overwritten. If starting the trial fails after the commit, the index stays committed; JSON reports `trial_error`, human output warns, and the next successful index retries. Embedding catch-up (Section 5.2) is Phase 2; the table exists but Phase 1 writes no embeddings.
+4. **After commit:** the repository report is returned. There is no trial, license, or feature-gate step. Embedding catch-up (Section 5.2) is Phase 2; the table exists but Phase 1 writes no embeddings.
 5. **On failure:** roll back the main transaction. Previous committed files, symbols, edges, and embeddings remain intact and searchable. In a short transaction mark the run `failed` with `error` and clamped `finished_at`; set the repository back to `ready` if `last_indexed_at` exists, otherwise `failed`, and record `last_error`.
 6. **On process crash:** the main transaction is rolled back by SQLite. The initial `indexing` status and `running` run row may remain. Recovery (`recover_stale_runs`, at the start of the next index operation) marks runs with `status = 'running'` and `heartbeat_at < now - STALE_RUN_SECONDS` as `failed` with an interruption message, then sets each affected repository to `ready` when `last_indexed_at` is not null, otherwise `failed`. It never touches files or symbols. Another live indexer is protected by its fresh heartbeat.
 
@@ -305,7 +305,7 @@ Phase 0 storage tests in `aether-core/src/storage` cover:
 Phase 1 adds:
 
 - unit test for stale-run recovery (`recover_stale_runs`) with a stale run and a fresh run, including repository status transitions;
-- fixture-repository CLI tests exercising the full index protocol: initial `running` run, heartbeat, main transaction commit, symbol/file upserts, soft deletion on removal and failed extraction, outgoing relationship replacement, run counters, and trial start after commit;
+- fixture-repository CLI tests exercising the full index protocol: initial `running` run, heartbeat, main transaction commit, symbol/file upserts, soft deletion on removal and failed extraction, outgoing relationship replacement, and run counters;
 - discovery and generated-file unit tests.
 
 Not yet exercised: full main-transaction rollback under an injected mid-transaction failure, embedding catch-up, garbage collection, and Git metadata population.
@@ -317,7 +317,7 @@ Not yet exercised: full main-transaction rollback under an injected mid-transact
 - **Heartbeat recovery depends on the system clock.** On one machine, all processes share the same clock. A large backwards clock jump can delay stale-run detection; it cannot corrupt data, and an explicit maintenance recovery can clear it.
 - **Soft-deleted rows cost disk and index space** until garbage collection. Partial indexes keep hot query paths small, and a retention window avoids premature loss of provenance.
 - **Exact vector scan is the baseline.** It avoids native ANN dependencies in v1. If measured latency exceeds the search budget, an ANN layer is added without changing ownership columns.
-- **No cross-machine sync in the schema.** Team features, if built, will layer sync metadata in commercial crates or additive migrations; core remains a local database.
+- **No cross-machine sync in the schema.** Team features, if built, will layer sync metadata in open-source crates or additive migrations; core remains a local database.
 
 ## 10. Complete DDL (verbatim)
 

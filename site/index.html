@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aether — Local-first codebase intelligence</title>
-  <meta name="description" content="Aether indexes your local Git repositories into a private, searchable index. Core indexing and keyword search work fully offline. Free 90-day trial, no account required.">
+  <meta name="description" content="Aether indexes your local Git repositories into a private, searchable index. Free and open source, fully offline, with no account or paid plan.">
   <meta property="og:title" content="Aether — Local-first codebase intelligence">
   <meta property="og:description" content="Know your codebase again. Private, offline indexing and search for senior engineers and consultants.">
   <meta property="og:type" content="website">
@@ -28,7 +28,7 @@
       <nav class="nav-links" aria-label="Main">
         <a href="#why">Why</a>
         <a href="#works">What works</a>
-        <a href="#pricing">Pricing</a>
+        <a href="#free">Free</a>
         <a href="#start">Quick start</a>
         <a href="https://github.com/Parrot-tries/aether" class="nav-github">GitHub ↗</a>
       </nav>
@@ -50,7 +50,7 @@
             <a class="btn btn-primary" href="https://github.com/Parrot-tries/aether">View on GitHub</a>
             <a class="btn btn-ghost" href="https://github.com/Parrot-tries/aether/tree/main/docs">Read the docs</a>
           </div>
-          <p class="fineprint">Open source core · Apache-2.0 · No account, email, or card to start</p>
+          <p class="fineprint">Free and open source · Apache-2.0 · No account, email, card, or license key</p>
         </div>
 
         <div class="terminal" aria-label="Example Aether commands">
@@ -69,7 +69,7 @@
 <span class="dim">  RateLimiter   payments/src/limiter.rs:42</span>
 <span class="dim">  bucket        payments/src/bucket.rs:18</span>
 <span class="prompt">$</span> aether status --json
-<span class="ok">{"ok": true, "data": {"build_phase": "phase_1_indexing_and_search", "trial": {"state": "active"}}}</span></code></pre>
+<span class="ok">{"ok": true, "data": {"build_phase": "phase_1_indexing_and_search"}}</span></code></pre>
         </div>
       </div>
     </section>
@@ -104,7 +104,7 @@
       <div class="wrap">
         <p class="eyebrow">Current build</p>
         <h2>What works today.</h2>
-        <p class="section-lede">This build is Phase 1. <code>config</code>, <code>index</code>, <code>search</code>, <code>status</code>, and <code>trial status</code> work with human and <code>--json</code> output.</p>
+        <p class="section-lede">This build is Phase 1. <code>config</code>, <code>index</code>, <code>search</code>, and <code>status</code> work with human and <code>--json</code> output.</p>
         <div class="card-grid three">
           <article class="card">
             <span class="num">01</span>
@@ -133,8 +133,8 @@
           </article>
           <article class="card">
             <span class="num">06</span>
-            <h3>Local 90-day trial</h3>
-            <p>Starts only after the first successful index. No phone-home check. Tamper-evident token with clock-rollback handling.</p>
+            <h3>Free and open source</h3>
+            <p>Apache-2.0, with no trial, paid tier, account, license key, or phone-home check. Every current and planned feature is included.</p>
           </article>
         </div>
 
@@ -154,7 +154,7 @@
               <span class="chip">Discovery + indexer</span>
               <span class="chip">Tree-sitter extractors</span>
               <span class="chip">Keyword search</span>
-              <span class="chip">Trial + feature gate</span>
+              <span class="chip">Open-source license</span>
             </div>
           </div>
           <div class="arch-arrow" aria-hidden="true">↓</div>
@@ -166,52 +166,52 @@
           </div>
         </div>
 
-        <p class="later"><strong>Later phases:</strong> embeddings and semantic search, structural queries, reports, the desktop app, and commercial analysis. They are planned, not shipped.</p>
+        <p class="later"><strong>Later phases:</strong> embeddings and semantic search, structural queries, reports, analysis, and the desktop app. They are planned, not shipped, and will also be free and open source.</p>
       </div>
     </section>
 
-    <section class="section" id="pricing">
+    <section class="section" id="free">
       <div class="wrap">
-        <p class="eyebrow">Pricing and trial</p>
-        <h2>Free for 90 days. Then $5.99/month for commercial features.</h2>
-        <p class="section-lede">The trial is fully local. No account, email, credit card, or payment method. Aether never phones home during the trial.</p>
-        <div class="price-grid">
-          <article class="price-card">
-            <h3>Open-source core</h3>
-            <p class="price">Free <span>forever</span></p>
+        <p class="eyebrow">Free and open source</p>
+        <h2>Completely free. No trial, paid tier, or license key.</h2>
+        <p class="section-lede">Aether is free and open source under Apache-2.0. Every current and planned feature is included, with no account, email, credit card, payment method, or phone-home check.</p>
+        <div class="free-grid">
+          <article class="free-card">
+            <h3>Everything included</h3>
+            <p class="free-value">Free <span>forever</span></p>
             <ul>
               <li>Repository discovery and full or incremental indexing</li>
               <li>Rust, TypeScript/TSX, and Python extraction</li>
               <li>Keyword search with filters</li>
-              <li>Configuration, CLI, and docs</li>
-              <li>Apache-2.0 source code</li>
+              <li>Planned analysis, reports, and desktop app</li>
+              <li>No license key or feature gate</li>
             </ul>
           </article>
-          <article class="price-card featured">
-            <span class="badge">Start here</span>
-            <h3>90-day trial</h3>
-            <p class="price">Free <span>for 90 days</span></p>
+          <article class="free-card featured">
+            <span class="badge">Open source</span>
+            <h3>Apache-2.0</h3>
+            <p class="free-value">Free <span>to inspect and modify</span></p>
             <ul>
-              <li>Full access to everything in this build</li>
-              <li>Starts at the first successful index commit</li>
-              <li>No account, email, or card</li>
-              <li>Only <code>aether index</code> can start the trial</li>
-              <li>Later indexes never reset an expired trial</li>
+              <li>Full source code on GitHub</li>
+              <li>Local SQLite index and local data</li>
+              <li>No network code in the core</li>
+              <li>No telemetry or phone-home checks</li>
+              <li>One binary to build and run</li>
             </ul>
           </article>
-          <article class="price-card">
-            <h3>Commercial tier</h3>
-            <p class="price">$5.99 <span>/ month</span></p>
+          <article class="free-card">
+            <h3>No strings</h3>
+            <p class="free-value">No <span>account needed</span></p>
             <ul>
-              <li>Technical debt and consistency analysis</li>
-              <li>Grounded docs and onboarding packs</li>
-              <li>Migration roadmaps and custom reports</li>
-              <li>Desktop application (planned)</li>
-              <li>Cancel easily</li>
+              <li>No trial period</li>
+              <li>No subscription or payment flow</li>
+              <li>No email or credit card</li>
+              <li>No license file or activation step</li>
+              <li>No paid tier planned</li>
             </ul>
           </article>
         </div>
-        <p class="fineprint center">Planned commercial features are not in the current build. The repository contains only open-source code today.</p>
+        <p class="fineprint center">The repository contains no payment code, license-key checks, or trial state.</p>
       </div>
     </section>
 
@@ -271,7 +271,7 @@
           <h4>Docs</h4>
           <a href="https://github.com/Parrot-tries/aether/blob/main/docs/architecture.md">Architecture</a>
           <a href="https://github.com/Parrot-tries/aether/blob/main/docs/configuration.md">Configuration</a>
-          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/trial.md">Trial design</a>
+          <a href="https://github.com/Parrot-tries/aether/blob/main/docs/schema-v1.md">Schema v1</a>
           <a href="https://github.com/Parrot-tries/aether/blob/main/docs/phase-1-plan.md">Phase 1 status</a>
         </div>
       </div>

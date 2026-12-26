@@ -30,7 +30,7 @@ pub struct ConfigPaths {
     pub home_dir: PathBuf,
     /// Directory that holds the global configuration file.
     pub config_dir: PathBuf,
-    /// Directory that holds the database and local license state.
+    /// Directory that holds the database and other local data.
     pub data_dir: PathBuf,
     /// Global configuration file. It may not exist yet.
     pub global_config: PathBuf,

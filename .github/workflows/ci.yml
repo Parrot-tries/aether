@@ -57,6 +57,6 @@ jobs:
         shell: bash
         run: |
           for f in README.md LICENSE docs/architecture.md docs/schema-v1.md \
-                   docs/configuration.md docs/phase-0-plan.md docs/phase-1-plan.md docs/trial.md; do
+                   docs/configuration.md docs/phase-0-plan.md docs/phase-1-plan.md; do
             test -s "$f" || { echo "Missing or empty: $f"; exit 1; }
           done

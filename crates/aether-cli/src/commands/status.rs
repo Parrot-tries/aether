@@ -1,19 +1,17 @@
-//! `aether status`: one calm overview of setup, storage, and trial state.
+//! `aether status`: one calm overview of setup, storage, and build state.
 
 use std::path::PathBuf;
 
 use aether_core::config::{ConfigScope, ConfigSource, ConfigWarning};
 use aether_core::{Database, StorageStats};
-use aether_license::{LicenseManager, unix_now};
 use serde::Serialize;
 
 use crate::app::AppError;
-use crate::commands::trial::{TrialView, render_trial, trial_view};
 use crate::commands::{CommandContext, PathsView, paths_view};
 use crate::output;
 
 const BUILD_PHASE: &str = "phase_1_indexing_and_search";
-const CAPABILITY_NOTE: &str = "Phase 1 build: repository indexing and keyword symbol search are available. Reports and advanced features arrive in later phases.";
+const CAPABILITY_NOTE: &str = "Phase 1 build: repository indexing and keyword symbol search are available. All features are free and open source; later phases add more without a paid tier.";
 
 #[derive(Serialize)]
 struct StorageView {
@@ -52,7 +50,6 @@ struct StatusData {
     config_sources: Vec<ConfigSource>,
     warnings: Vec<ConfigWarning>,
     storage: StorageView,
-    trial: TrialView,
     capabilities: Capabilities,
     next_steps: Vec<String>,
 }
@@ -68,11 +65,6 @@ pub fn run(context: &CommandContext) -> Result<(), AppError> {
         stats,
     };
 
-    let now = unix_now()?;
-    let manager = LicenseManager::new(&context.paths.data_dir);
-    let trial_status = manager.inspect(now)?;
-    let trial = trial_view(&trial_status, now);
-
     let next_steps = if config.index.roots.is_empty() {
         vec![
             "Run `aether config init --root <PATH>` to add your first repository root.".to_owned(),
@@ -80,8 +72,7 @@ pub fn run(context: &CommandContext) -> Result<(), AppError> {
         ]
     } else if repository_count == 0 {
         vec![
-            "Run `aether index` to build the first index; the 90-day trial starts after it commits."
-                .to_owned(),
+            "Run `aether index` to build the first index.".to_owned(),
             "Then run `aether search <query>` to find indexed symbols.".to_owned(),
         ]
     } else {
@@ -96,7 +87,6 @@ pub fn run(context: &CommandContext) -> Result<(), AppError> {
         config_sources: context.sources().to_vec(),
         warnings: context.warnings().to_vec(),
         storage,
-        trial,
         capabilities: Capabilities::current(),
         next_steps,
     };
@@ -153,9 +143,6 @@ fn render_status(data: &StatusData) -> String {
         data.storage.stats.embeddings,
         data.storage.stats.findings
     ));
-
-    text.push_str("\nTrial\n");
-    text.push_str(&render_trial(&data.trial));
 
     text.push_str("\nCapabilities\n");
     let capability = |available: bool| {

@@ -12,11 +12,10 @@ use clap::{Args, Parser, Subcommand};
     about = "Local-first codebase intelligence for senior engineers and consultants",
     long_about = "Aether is a local-first codebase intelligence engine for senior engineers and consultants.\n\
                   It builds a private, queryable knowledge graph and semantic index of your repositories.\n\
-                  Core indexing, search, and basic reports work fully offline.\n\n\
-                  Full access is free for 90 days. No account, email, credit card, or payment method\n\
-                  is required to start. After the trial, the full version is $5.99/month; core\n\
-                  open-source features stay free forever.",
-    after_help = "Examples:\n  aether config init --root ~/src\n  aether index\n  aether search \"rate limiting\" --language rust\n  aether status\n  aether trial status\n  aether search \"retry policy\" --json\n\nDocumentation: docs/architecture.md, docs/configuration.md, docs/trial.md",
+                  All features are completely free and open source. No account, email, credit card,\n\
+                  payment method, or license key is required. There are no trials or feature gates.\n\n\
+                  Core indexing, search, and basic reports work fully offline.",
+    after_help = "Examples:\n  aether config init --root ~/src\n  aether index\n  aether search \"rate limiting\" --language rust\n  aether status\n  aether search \"retry policy\" --json\n\nDocumentation: docs/architecture.md, docs/configuration.md",
     propagate_version = true,
     arg_required_else_help = true
 )]
@@ -48,13 +47,13 @@ pub enum Command {
         command: ConfigCommand,
     },
 
-    /// Show effective configuration, storage state, and trial state.
+    /// Show effective configuration, storage state, and build state.
     #[command(after_help = "Examples:\n  aether status\n  aether status --json")]
     Status,
 
     /// Index configured repositories, or the paths given on the command line.
     #[command(
-        after_help = "Examples:\n  aether index\n  aether index --json\n  aether index path/to/repo --force\n\nIndexing discovers Git repositories under the configured roots (or the given\npaths), walks respect .gitignore and .aetherignore, and writes Rust, TypeScript,\nand Python symbols to the local SQLite index. Unchanged files are skipped\nincrementally; --force re-extracts every supported file. Progress and warnings\ngo to stderr. The 90-day trial starts only after the first index commits\nsuccessfully."
+        after_help = "Examples:\n  aether index\n  aether index --json\n  aether index path/to/repo --force\n\nIndexing discovers Git repositories under the configured roots (or the given\npaths), walks respect .gitignore and .aetherignore, and writes Rust, TypeScript,\nand Python symbols to the local SQLite index. Unchanged files are skipped\nincrementally; --force re-extracts every supported file. Progress and warnings\ngo to stderr. Every feature is free and open source; no account or license is\nrequired."
     )]
     Index(IndexArgs),
 
@@ -63,13 +62,6 @@ pub enum Command {
         after_help = "Examples:\n  aether search \"rate limiting\" --language rust\n  aether search \"retry policy\" --repo payments --json\n  aether search RateLimiter --kind class --limit 5\n\nResults are ranked by BM25 relevance over symbol names, qualified names,\nsignatures, and documentation. Filters: --language, --repo, --kind, --limit.\nUse --json for one machine-readable JSON object on stdout."
     )]
     Search(SearchArgs),
-
-    /// Inspect the local trial state.
-    Trial {
-        /// Trial action.
-        #[command(subcommand)]
-        command: TrialCommand,
-    },
 }
 
 /// Configuration subcommands.
@@ -136,14 +128,6 @@ pub struct SearchArgs {
     /// Restrict to a symbol kind such as function, class, or method.
     #[arg(long, value_name = "KIND")]
     pub kind: Option<String>,
-}
-
-/// Trial subcommands.
-#[derive(Debug, Subcommand)]
-pub enum TrialCommand {
-    /// Show the trial state without changing local files.
-    #[command(after_help = "Examples:\n  aether trial status\n  aether trial status --json")]
-    Status,
 }
 
 #[cfg(test)]

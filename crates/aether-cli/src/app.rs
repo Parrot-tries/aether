@@ -10,11 +10,10 @@ use aether_core::index::IndexError;
 use aether_core::paths::{ENV_CONFIG_DIR, ENV_DATA_DIR};
 use aether_core::search::SearchError;
 use aether_core::{ConfigPaths, StorageError};
-use aether_license::LicenseError;
 use clap::Parser;
 use thiserror::Error;
 
-use crate::cli::{Cli, Command, ConfigCommand, TrialCommand};
+use crate::cli::{Cli, Command, ConfigCommand};
 use crate::commands::{self, CommandContext};
 use crate::{logging, output};
 
@@ -37,10 +36,6 @@ pub enum AppError {
     /// Storage could not be opened. Exit code 1.
     #[error(transparent)]
     Storage(#[from] StorageError),
-
-    /// Trial state could not be read or updated. Exit code 1.
-    #[error(transparent)]
-    License(#[from] LicenseError),
 
     /// Indexing failed. Exit code 2 for no roots/repositories, otherwise 1.
     #[error(transparent)]
@@ -79,7 +74,6 @@ impl AppError {
             Self::Config(_) => "config_error",
             Self::InvalidArgument { .. } => "invalid_argument",
             Self::Storage(_) => "storage_error",
-            Self::License(_) => "license_error",
             Self::Index(_) => "index_error",
             Self::Search(_) => "search_error",
             Self::Logging(_) => "logging_error",
@@ -100,7 +94,6 @@ impl AppError {
                 | SearchError::InvalidLimit { .. },
             ) => 2,
             Self::Storage(_)
-            | Self::License(_)
             | Self::Index(_)
             | Self::Search(_)
             | Self::Logging(_)
@@ -181,9 +174,6 @@ fn run_with(cli: Cli) -> Result<(), AppError> {
         Command::Status => commands::status::run(&context),
         Command::Index(args) => commands::index::run(args, &context),
         Command::Search(args) => commands::search::run(args, &context),
-        Command::Trial { command } => match command {
-            TrialCommand::Status => commands::trial::status(&context),
-        },
     }
 }
 

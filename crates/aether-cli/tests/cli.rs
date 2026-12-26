@@ -67,10 +67,6 @@ impl Sandbox {
         (code, value)
     }
 
-    fn trial_token(&self) -> PathBuf {
-        self.data_dir.join("license").join("trial.json")
-    }
-
     fn global_config(&self) -> PathBuf {
         self.config_dir.join("config.toml")
     }
@@ -109,7 +105,7 @@ fn paths_equal(left: &Path, right: &Path) -> bool {
 }
 
 #[test]
-fn help_communicates_positioning_and_trial_terms() {
+fn help_communicates_positioning_and_free_terms() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(["--help"]);
     assert_eq!(output.status.code(), Some(0));
@@ -119,10 +115,13 @@ fn help_communicates_positioning_and_trial_terms() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("Free for 90 days") || stdout.contains("free for 90 days"),
+        stdout.contains("completely free and open source"),
         "{stdout}"
     );
-    assert!(stdout.contains("$5.99/month"), "{stdout}");
+    assert!(stdout.to_lowercase().contains("no account"), "{stdout}");
+    assert!(!stdout.contains("$5.99"), "{stdout}");
+    assert!(!stdout.contains("90 days"), "{stdout}");
+    assert!(stdout.contains("There are no trials"), "{stdout}");
     assert!(stdout.contains("config"), "{stdout}");
     assert!(stdout.contains("index"), "{stdout}");
     assert!(stdout.contains("search"), "{stdout}");
@@ -138,7 +137,8 @@ fn index_help_describes_phase_one_behavior_and_examples() {
     assert!(stdout.contains("Examples:"), "{stdout}");
     assert!(stdout.contains("aether index --json"), "{stdout}");
     assert!(stdout.contains("--force"), "{stdout}");
-    assert!(stdout.contains("trial starts only after"), "{stdout}");
+    assert!(stdout.contains("free and open source"), "{stdout}");
+    assert!(!stdout.to_lowercase().contains("trial"), "{stdout}");
 
     let search_help = sandbox.run(["search", "--help"]);
     assert_eq!(search_help.status.code(), Some(0));
@@ -150,7 +150,7 @@ fn index_help_describes_phase_one_behavior_and_examples() {
 }
 
 #[test]
-fn status_before_config_works_and_starts_no_trial() {
+fn status_before_config_works_without_paid_state() {
     let sandbox = Sandbox::new();
     let (code, value) = sandbox.run_json(["status", "--json"]);
     assert_eq!(code, 0, "{value}");
@@ -162,7 +162,7 @@ fn status_before_config_works_and_starts_no_trial() {
         data["build_phase"].as_str(),
         Some("phase_1_indexing_and_search")
     );
-    assert_eq!(data["trial"]["state"].as_str(), Some("not_started"));
+    assert!(data.get("trial").is_none());
     assert_eq!(data["storage"]["schema_version"].as_u64(), Some(1));
     assert_eq!(data["storage"]["repositories"].as_u64(), Some(0));
     assert_eq!(data["capabilities"]["indexing"].as_bool(), Some(true));
@@ -182,7 +182,7 @@ fn status_before_config_works_and_starts_no_trial() {
     let database = PathBuf::from(data["paths"]["database"].as_str().expect("database path"));
     assert_eq!(database, sandbox.data_dir.join("aether.db"));
     assert!(database.is_file(), "status opens and creates the schema");
-    assert!(!sandbox.trial_token().exists(), "trial must not start");
+    assert!(!sandbox.data_dir.join("license").exists());
     assert!(!sandbox.global_config().exists());
 }
 
@@ -197,7 +197,8 @@ fn status_human_output_is_calm_and_mentions_the_build_limit() {
         "{stdout}"
     );
     assert!(stdout.contains("Schema:   v1"), "{stdout}");
-    assert!(stdout.contains("not started"), "{stdout}");
+    assert!(!stdout.contains("Trial"), "{stdout}");
+    assert!(!stdout.contains("not started"), "{stdout}");
     assert!(stdout.contains("Indexing: available"), "{stdout}");
     assert!(stdout.contains("Search:   available"), "{stdout}");
     assert!(
@@ -209,7 +210,7 @@ fn status_human_output_is_calm_and_mentions_the_build_limit() {
         !stdout.contains('\u{1b}'),
         "no ANSI codes in redirected human output"
     );
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 }
 
 #[test]
@@ -236,7 +237,7 @@ fn config_init_then_validate_status_and_show_work_together() {
         config_text.contains("# Aether configuration"),
         "comments are preserved"
     );
-    assert!(config_text.contains("$5.99") || config_text.contains("[embeddings]"));
+    assert!(config_text.contains("[embeddings]"));
     assert!(config_text.contains("[index]"));
     assert!(config_text.contains("roots = ["));
 
@@ -253,7 +254,7 @@ fn config_init_then_validate_status_and_show_work_together() {
     let (code, value) = sandbox.run_json(["status", "--json"]);
     assert_eq!(code, 0, "{value}");
     let data = &value["data"];
-    assert_eq!(data["trial"]["state"].as_str(), Some("not_started"));
+    assert!(data.get("trial").is_none());
     assert_eq!(data["warnings"].as_array().map(Vec::len), Some(0));
     let next_steps = data["next_steps"].as_array().expect("next steps");
     assert!(
@@ -264,7 +265,7 @@ fn config_init_then_validate_status_and_show_work_together() {
     );
     assert_eq!(data["config_sources"].as_array().map(Vec::len), Some(1));
     assert_eq!(data["config_sources"][0]["scope"].as_str(), Some("global"));
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 
     let (code, value) = sandbox.run_json(["config", "show", "--json"]);
     assert_eq!(code, 0, "{value}");
@@ -343,7 +344,7 @@ fn config_init_refuses_to_overwrite_without_force() {
             .contains("--force"),
         "{value}"
     );
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 
     let (code, value) = sandbox.run_json(["config", "init", "--json", "--force"]);
     assert_eq!(code, 0, "{value}");
@@ -383,7 +384,7 @@ fn config_validate_reports_file_and_key_for_a_missing_root() {
         message.contains("config.toml"),
         "message must name the file: {message}"
     );
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 }
 
 #[test]
@@ -400,13 +401,12 @@ fn unknown_config_key_fails_with_exit_code_two() {
 }
 
 #[test]
-fn index_without_roots_fails_cleanly_and_starts_no_trial() {
+fn index_without_roots_fails_cleanly() {
     let sandbox = Sandbox::new();
     let (code, value) = sandbox.run_json(["index", "--json"]);
     assert_eq!(code, 2, "{value}");
     let message = assert_error(&value, "index_error");
     assert!(message.contains("no repository roots"), "{message}");
-    assert!(!sandbox.trial_token().exists(), "no trial token is written");
     assert!(
         !sandbox.data_dir.join("license").exists(),
         "no license state is written"
@@ -420,7 +420,7 @@ fn index_without_roots_fails_cleanly_and_starts_no_trial() {
 }
 
 #[test]
-fn search_before_index_returns_no_results_and_does_not_start_trial() {
+fn search_before_index_returns_no_results() {
     let sandbox = Sandbox::new();
     let (code, value) = sandbox.run_json([
         "search",
@@ -441,47 +441,29 @@ fn search_before_index_returns_no_results_and_does_not_start_trial() {
     assert_eq!(value["data"]["limit"].as_u64(), Some(5));
     assert_eq!(value["data"]["results"].as_array().map(Vec::len), Some(0));
     assert!(sandbox.data_dir.join("aether.db").is_file());
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 
     let output = sandbox.run(["search", "anything"]);
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("No results for"), "{stdout}");
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 }
 
 #[test]
-fn trial_status_is_read_only_and_clear() {
+fn trial_command_is_removed_and_no_license_state_is_created() {
     let sandbox = Sandbox::new();
-    let (code, value) = sandbox.run_json(["trial", "status", "--json"]);
-    assert_eq!(code, 0, "{value}");
-    assert_success(&value);
-    assert_eq!(
-        value["data"]["trial"]["state"].as_str(),
-        Some("not_started")
-    );
-    assert_eq!(
-        value["data"]["trial"]["commercial_features_available"].as_bool(),
-        Some(true)
-    );
-    let license_dir = PathBuf::from(value["data"]["license_dir"].as_str().expect("license dir"));
-    assert_eq!(license_dir, sandbox.data_dir.join("license"));
-    assert!(!license_dir.exists(), "inspection must not create state");
-
-    let output = sandbox.run(["trial", "status"]);
-    assert_eq!(output.status.code(), Some(0));
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Trial"), "{stdout}");
-    assert!(stdout.contains("not started"), "{stdout}");
+    let output = sandbox.run(["trial", "status", "--json"]);
+    assert_ne!(output.status.code(), Some(0));
     assert!(
-        stdout.contains("90-day trial starts when the first index completes"),
-        "{stdout}"
+        !String::from_utf8_lossy(&output.stdout).contains("\"ok\":true"),
+        "trial is not a command"
     );
     assert!(
-        stdout.contains("No files were changed by this command"),
-        "{stdout}"
+        !String::from_utf8_lossy(&output.stderr).is_empty(),
+        "removed trial command should explain the error"
     );
-    assert!(!license_dir.exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 }
 
 #[test]

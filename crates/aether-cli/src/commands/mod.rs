@@ -4,14 +4,12 @@ pub mod config;
 pub mod index;
 pub mod search;
 pub mod status;
-pub mod trial;
 
 use std::path::PathBuf;
 
 use aether_core::LoadedConfig;
 use aether_core::config::{Config, ConfigSource, ConfigWarning};
 use aether_core::paths::ConfigPaths;
-use aether_license::LicenseManager;
 use serde::Serialize;
 
 /// Validated state shared by every command handler.
@@ -58,8 +56,6 @@ pub struct PathsView {
     pub project_config: Option<PathBuf>,
     /// Effective SQLite database file.
     pub database: PathBuf,
-    /// Local trial and license state directory.
-    pub trial_dir: PathBuf,
 }
 
 /// Build the serialisable path view for a context.
@@ -73,8 +69,5 @@ pub fn paths_view(context: &CommandContext) -> PathsView {
         global_config: paths.global_config.clone(),
         project_config: paths.project_config.clone(),
         database: context.config().storage.database.clone(),
-        trial_dir: LicenseManager::new(&paths.data_dir)
-            .root_dir()
-            .to_path_buf(),
     }
 }

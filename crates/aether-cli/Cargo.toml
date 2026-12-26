@@ -13,12 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 aether-core = { path = "../aether-core" }
-aether-license = { path = "../aether-license" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-time.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

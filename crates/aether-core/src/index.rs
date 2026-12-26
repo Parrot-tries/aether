@@ -208,9 +208,7 @@ where
 
 /// Index repositories using a caller-supplied extractor registry.
 ///
-/// The trial is deliberately not touched here. Callers such as the CLI start
-/// the trial only after this function returns a report with at least one
-/// committed repository.
+/// The caller receives one report with atomically committed repositories.
 pub fn index_repositories_with_registry<F>(
     db: &mut Database,
     config: &Config,

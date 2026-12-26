@@ -48,13 +48,12 @@
 - Ordering is BM25 descending with deterministic tie-breaks (`repo_id`, path, start line, symbol id). Scores are scaled relative to the best hit so the top result is `1.0`.
 - Search does not yet traverse relationship edges, do exact qualified-name structural lookup, or use embeddings.
 
-### CLI and trial gate
+### CLI
 
 - `aether index [PATH ...] [--force] [--json]` discovers and indexes configured roots, or the given positional paths. Progress goes to stderr; the final report goes to stdout. `--force` re-extracts every active supported file and records mode `full`.
 - `aether search QUERY [--limit N] [--language LANGUAGE] [--repo REPO] [--kind KIND] [--json]` prints ranked results or a calm no-results/hint message.
 - `aether status` reports the Phase 1 build (`phase_1_indexing_and_search`), indexing/search capabilities, storage counts, and next steps.
-- The trial starts only after `index_repositories` returns a report with at least one committed repository. No discovery failure, transaction failure, or `search`/`status`/`config` command starts the trial.
-- If the index commits but trial start fails, the index result is still returned with a `trial_error` field in JSON (or a warning in human output); the next successful index retries. Later indexes never overwrite an existing active, expired, or invalid token.
+- Every command is available without a trial, account, license key, or feature gate. The CLI contains no trial command, license state, or payment flow.
 - Exit codes: `0` success, `1` runtime/storage/commit failure, `2` configuration, argument, no-root/no-repository, or invalid search input. Exit code 3 (`not_implemented`) was removed in Phase 1.
 
 ## 2. Verification summary
@@ -65,12 +64,12 @@ Verified on the development machine (Windows, Rust 1.100.1, `x86_64-pc-windows-g
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace --all-targets` | Pass: 87 tests, 0 failed |
+| `cargo test --workspace --all-targets` | Pass: 71 tests, 0 failed |
 | `cargo build --release -p aether-cli` | Pass |
 | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` | Pass |
-| Fixture-repository CLI tests | Pass: all three Phase 1 integration tests |
+| Fixture-repository CLI tests | Pass: all four Phase 1 integration tests |
 
-Test distribution: CLI unit 11, CLI Phase 0 integration 14, CLI Phase 1 integration 3, core 35, extractors unit 4, extractor integration 7, license 13.
+Test distribution: CLI unit 7, CLI Phase 0 integration 14, CLI Phase 1 integration 4, core 35, extractors unit 4, extractor integration 7.
 
 The Phase 1 fixture tests create Git repositories and a plain folder in temporary directories and cover:
 
@@ -80,7 +79,7 @@ The Phase 1 fixture tests create Git repositories and a plain folder in temporar
 - first index mode `full`, second index mode `incremental` with zero writes, and SHA-256 confirmation after edits;
 - single-file updates, deleting a file, corrupting a previously indexed file (stale rows removed), repairing it, and `--force`;
 - filters by language, kind, repository name, and stable repo ID, plus invalid filter/limit/query errors;
-- trial not started before index, not started on discovery failure, active exactly after the first successful index, not reset by later indexes, and never overwritten when the token is corrupted;
+- no trial command or license state is created; all commands work without a license;
 - human output, JSON envelopes, and stderr progress.
 
 Unit coverage added for repository discovery, safe FTS tokenization, generated-file heuristic, stale-run recovery, and extractor failure on syntax errors.
@@ -92,7 +91,7 @@ Not verified or not implemented in Phase 1:
 - MSVC linking on this machine (no Visual Studio linker installed); the GNU toolchain was used.
 - Performance targets: the Criterion harness in `crates/aether-core/benches/` (`cargo bench -p aether-core`) measures the main indexing and keyword-search paths. A release-profile run on 2026-12-26 met the targets on the measured corpora: on a 1,998,332-line target-scale corpus, cold index mean 54.09 s (< 90 s), common-keyword search 586 µs unfiltered / 62.56 ms Rust-filtered / 714 µs Python-filtered with limit 50, and unique-symbol search 693 µs (all < 80 ms). On a 70,000-line corpus, incremental re-index means were 62.65 ms unchanged and 88.52 ms for one changed file (< 3 s). Incremental indexing was not rerun at target scale. The earlier pre-optimization 2M-line CLI baseline (165.8 s cold index and 359.8–646.9 ms common search) remains in [architecture.md](architecture.md#7-performance-approach-and-benchmarks) for comparison. These are single-machine measurements, not guaranteed performance.
 - Full index-transaction rollback under an injected mid-transaction failure (rollback behavior relies on SQLite transactions; stale-run recovery and failed initial-run status are tested).
-- Embeddings, semantic/hybrid ranking, structural relationship traversal, reports, watcher/daemon, Git history metadata, the desktop app, and subscription verification.
+- Embeddings, semantic/hybrid ranking, structural relationship traversal, reports, watcher/daemon, Git history metadata, and the desktop app.
 
 ## 3. Deliberate Phase 1 non-goals
 
@@ -100,4 +99,4 @@ Not verified or not implemented in Phase 1:
 - Garbage collection of soft-deleted rows (rows remain for history; no purge command yet).
 - Cross-file relationship resolution (edges keep `target_name` when the target is not in the same file).
 - JavaScript/Ruby/Lua/Go extractors; these are detected as unsupported.
-- Static analysis, reports, embeddings, and all commercial features.
+- Static analysis, reports, and embeddings.

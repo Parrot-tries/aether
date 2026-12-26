@@ -59,7 +59,7 @@ pub fn init(args: InitArgs, context: &CommandContext) -> Result<(), AppError> {
     } else {
         next_steps.push("Run `aether config validate` to confirm the setup.".to_owned());
     }
-    next_steps.push("Run `aether status` to see storage and trial state.".to_owned());
+    next_steps.push("Run `aether status` to see storage and build state.".to_owned());
 
     if context.json {
         return output::print_json_success(&InitData {
@@ -87,9 +87,7 @@ pub fn init(args: InitArgs, context: &CommandContext) -> Result<(), AppError> {
     for (index, step) in next_steps.iter().enumerate() {
         text.push_str(&format!("  {}. {step}\n", index + 1));
     }
-    text.push_str(
-        "\nNext: run `aether index` to build the first index. The 90-day trial starts after it commits.\n",
-    );
+    text.push_str("\nNext: run `aether index` to build the first index.\n");
     output::print_human(&text)
 }
 
@@ -143,7 +141,6 @@ pub fn show(context: &CommandContext) -> Result<(), AppError> {
     }
 
     text.push_str(&format!("\n# Database file: {}\n", view.database.display()));
-    text.push_str(&format!("# Trial state:   {}\n", view.trial_dir.display()));
 
     if !context.warnings().is_empty() {
         text.push_str("\n# Warnings\n");

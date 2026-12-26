@@ -1,8 +1,4 @@
-//! `aether index`: discover repositories, index them, then start the trial.
-//!
-//! The 90-day trial starts only after `index_repositories` returns a report
-//! with at least one committed repository. Discovery or commit failures return
-//! before that point and never write trial state.
+//! `aether index`: discover repositories and index them.
 
 use std::collections::HashSet;
 use std::fs;
@@ -12,22 +8,16 @@ use std::path::PathBuf;
 use aether_core::Database;
 use aether_core::config::resolve_root;
 use aether_core::index::{IndexOptions, IndexProgress, IndexReport, index_repositories};
-use aether_license::{LicenseManager, unix_now};
 use serde::Serialize;
 
 use crate::app::AppError;
 use crate::cli::IndexArgs;
 use crate::commands::CommandContext;
-use crate::commands::trial::{TrialView, render_trial, trial_view};
 use crate::output;
 
 #[derive(Serialize)]
 struct IndexData<'a> {
     report: &'a IndexReport,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    trial: Option<TrialView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    trial_error: Option<String>,
 }
 
 /// Run the index command.
@@ -46,44 +36,11 @@ pub fn run(args: IndexArgs, context: &CommandContext) -> Result<(), AppError> {
 
     let report = index_repositories(&mut database, config, &options, report_progress)?;
 
-    // The index is committed at this point. Only now may the trial start.
-    let mut trial = None;
-    let mut trial_error = None;
-    if report.repositories_indexed() > 0 {
-        match unix_now() {
-            Ok(now) => match LicenseManager::new(&context.paths.data_dir).start_if_needed(now) {
-                Ok(status) => trial = Some(trial_view(&status, now)),
-                Err(error) => {
-                    trial_error = Some(format!(
-                        "the index was committed, but the trial could not be started: {error}"
-                    ));
-                }
-            },
-            Err(error) => {
-                trial_error = Some(format!(
-                    "the index was committed, but the trial could not be started: {error}"
-                ));
-            }
-        }
-    }
-
     if context.json {
-        return output::print_json_success(&IndexData {
-            report: &report,
-            trial,
-            trial_error,
-        });
+        return output::print_json_success(&IndexData { report: &report });
     }
 
-    let mut text = render_report(&report);
-    if let Some(view) = &trial {
-        text.push_str("\nTrial\n");
-        text.push_str(&render_trial(view));
-    }
-    if let Some(error) = &trial_error {
-        text.push_str(&format!("\nWarning: {error}\n"));
-    }
-    output::print_human(&text)
+    output::print_human(&render_report(&report))
 }
 
 fn resolve_cli_roots(

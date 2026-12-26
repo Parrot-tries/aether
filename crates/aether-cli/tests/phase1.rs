@@ -61,10 +61,6 @@ impl Sandbox {
         (code, value)
     }
 
-    fn trial_token(&self) -> PathBuf {
-        self.data_dir.join("license").join("trial.json")
-    }
-
     fn global_config(&self) -> PathBuf {
         self.config_dir.join("config.toml")
     }
@@ -266,21 +262,12 @@ def python_only_marker() -> int:
 }
 
 #[test]
-fn index_search_incremental_delete_force_and_trial_fixture_repository() {
+fn index_search_incremental_delete_force_fixture_repository() {
     let sandbox = Sandbox::new();
     let repos_root = setup_payments_fixture(&sandbox);
     sandbox.write_config(&[repos_root], "max_file_size_kb = 1\n");
 
-    // No index yet: the trial must not have started.
-    let (code, value) = sandbox.run_json(["trial", "status", "--json"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(
-        value["data"]["trial"]["state"].as_str(),
-        Some("not_started")
-    );
-    assert!(!sandbox.trial_token().exists());
-
-    // First index commits and only then starts the trial.
+    // First index commits; the build has no trial or license state.
     let (code, value) = sandbox.run_json(["index", "--json"]);
     assert_eq!(code, 0, "{value}");
     assert_success(&value);
@@ -312,20 +299,11 @@ fn index_search_incremental_delete_force_and_trial_fixture_repository() {
     assert!(warnings.contains("broken.rs"), "{warnings}");
     assert!(warnings.contains("javascript"), "{warnings}");
 
-    assert_eq!(value["data"]["trial"]["state"].as_str(), Some("active"));
-    assert_eq!(value["data"]["trial"]["days_remaining"].as_u64(), Some(90));
-    assert_eq!(
-        value["data"]["trial"]["commercial_features_available"].as_bool(),
-        Some(true)
-    );
-    let started_at = value["data"]["trial"]["started_at"]
-        .as_i64()
-        .expect("trial started_at");
+    assert!(value["data"].get("trial").is_none());
+    assert!(!sandbox.data_dir.join("license").exists());
     let repo_id = report["repo_id"].as_str().expect("repo id").to_owned();
-    assert!(sandbox.trial_token().is_file());
-    let token_after_first_index = fs::read(sandbox.trial_token()).expect("read trial token");
 
-    // Status reflects the committed index and active trial.
+    // Status reflects the committed index.
     let (code, value) = sandbox.run_json(["status", "--json"]);
     assert_eq!(code, 0, "{value}");
     let data = &value["data"];
@@ -333,7 +311,7 @@ fn index_search_incremental_delete_force_and_trial_fixture_repository() {
         data["build_phase"].as_str(),
         Some("phase_1_indexing_and_search")
     );
-    assert_eq!(data["trial"]["state"].as_str(), Some("active"));
+    assert!(data.get("trial").is_none());
     assert_eq!(data["storage"]["repositories"].as_u64(), Some(1));
     assert_eq!(data["storage"]["files"].as_u64(), Some(3));
     assert!(data["storage"]["symbols"].as_u64().unwrap_or(0) >= 10);
@@ -453,7 +431,7 @@ fn index_search_incremental_delete_force_and_trial_fixture_repository() {
     let message = assert_error(&value, "search_error");
     assert!(message.contains("at least one word"), "{message}");
 
-    // Incremental run: nothing changed, so no extraction and no trial reset.
+    // Incremental run: nothing changed, so no extraction.
     let (code, value) = sandbox.run_json(["index", "--json"]);
     assert_eq!(code, 0, "{value}");
     let report = &value["data"]["report"]["repositories"][0];
@@ -463,15 +441,6 @@ fn index_search_incremental_delete_force_and_trial_fixture_repository() {
     assert_eq!(report["files_removed"].as_u64(), Some(0));
     assert_eq!(report["symbols_written"].as_u64(), Some(0));
     assert_eq!(report["relationships_written"].as_u64(), Some(0));
-    assert_eq!(
-        value["data"]["trial"]["started_at"].as_i64(),
-        Some(started_at)
-    );
-    assert_eq!(
-        fs::read(sandbox.trial_token()).expect("read trial token"),
-        token_after_first_index,
-        "a later index must not rewrite the trial token"
-    );
 
     // Edit one Rust file: only that file is re-extracted.
     let rust_file = sandbox.work.join("repos/payments/src/rate_limit.rs");
@@ -560,7 +529,7 @@ def fixed_python_marker() -> int:
     let (_, value) = search(&sandbox, &["tsOnlyMarker"]);
     assert!(result_names(&value).is_empty(), "{value}");
 
-    // Force re-extracts both remaining valid files; the trial still does not move.
+    // Force re-extracts both remaining valid files.
     let (code, value) = sandbox.run_json(["index", "--force", "--json"]);
     assert_eq!(code, 0, "{value}");
     let report = &value["data"]["report"]["repositories"][0];
@@ -569,16 +538,8 @@ def fixed_python_marker() -> int:
     assert_eq!(report["files_skipped"].as_u64(), Some(0));
     assert_eq!(report["files_removed"].as_u64(), Some(0));
     assert_eq!(report["files_failed"].as_u64(), Some(1));
-    assert_eq!(
-        value["data"]["trial"]["started_at"].as_i64(),
-        Some(started_at)
-    );
-    assert_eq!(
-        fs::read(sandbox.trial_token()).expect("read trial token"),
-        token_after_first_index
-    );
 
-    // Human output: progress on stderr, report and trial on stdout.
+    // Human output: progress on stderr, report on stdout.
     let output = sandbox.run(["index"]);
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -586,8 +547,7 @@ def fixed_python_marker() -> int:
     assert!(stderr.contains("Indexing payments (1/1)"), "{stderr}");
     assert!(stdout.contains("Indexed repositories: 1"), "{stdout}");
     assert!(stdout.contains("payments (git, incremental)"), "{stdout}");
-    assert!(stdout.contains("Trial"), "{stdout}");
-    assert!(stdout.contains("active"), "{stdout}");
+    assert!(!stdout.contains("Trial"), "{stdout}");
     assert!(
         !stdout.contains('\u{1b}'),
         "no ANSI codes in redirected output"
@@ -608,31 +568,18 @@ def fixed_python_marker() -> int:
     assert!(stdout.contains("Found 1 result(s)"), "{stdout}");
     assert!(stdout.contains("(score 1.000)"), "{stdout}");
 
-    // A tampered trial token is invalid and must never be reset by another index.
-    let junk_token = b"{ this is not a trial token";
-    fs::write(sandbox.trial_token(), junk_token).expect("tamper trial token");
-    let (code, value) = sandbox.run_json(["index", "--json"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["trial"]["state"].as_str(), Some("invalid"));
-    assert_eq!(
-        value["data"]["trial"]["commercial_features_available"].as_bool(),
-        Some(false)
-    );
-    assert_eq!(
-        fs::read(sandbox.trial_token()).expect("read tampered token"),
-        junk_token,
-        "an invalid trial token must not be overwritten"
-    );
+    // A free build never creates trial or license state.
+    assert!(!sandbox.data_dir.join("license").exists());
 }
 
 #[test]
-fn trial_waits_for_first_successful_index_and_explicit_paths_work() {
+fn first_successful_index_and_explicit_paths_work() {
     let sandbox = Sandbox::new();
     let empty = sandbox.work.join("empty");
     fs::create_dir_all(&empty).expect("empty root");
     sandbox.write_config(std::slice::from_ref(&empty), "");
 
-    // A root with no Git repositories fails before the trial is started.
+    // A root with no Git repositories fails before any index is committed.
     let (code, value) = sandbox.run_json(["index", "--json"]);
     assert_eq!(code, 2, "{value}");
     let message = assert_error(&value, "index_error");
@@ -643,7 +590,6 @@ fn trial_waits_for_first_successful_index_and_explicit_paths_work() {
             .unwrap_or("")
             .contains("include_non_git")
     );
-    assert!(!sandbox.trial_token().exists());
     assert!(!sandbox.data_dir.join("license").exists());
 
     // No configured roots and no positional paths is a clear input error.
@@ -652,7 +598,7 @@ fn trial_waits_for_first_successful_index_and_explicit_paths_work() {
     assert_eq!(code, 2, "{value}");
     let message = assert_error(&value, "index_error");
     assert!(message.contains("no repository roots"), "{message}");
-    assert!(!sandbox.trial_token().exists());
+    assert!(!sandbox.data_dir.join("license").exists());
 
     // Positional paths override configured roots, even when roots are empty.
     let standalone = sandbox.init_git_repo("standalone");
@@ -667,8 +613,8 @@ fn trial_waits_for_first_successful_index_and_explicit_paths_work() {
     assert_eq!(report["name"].as_str(), Some("standalone"));
     assert_eq!(report["kind"].as_str(), Some("git"));
     assert_eq!(report["files_indexed"].as_u64(), Some(1));
-    assert_eq!(value["data"]["trial"]["state"].as_str(), Some("active"));
-    assert!(sandbox.trial_token().is_file());
+    assert!(value["data"].get("trial").is_none());
+    assert!(!sandbox.data_dir.join("license").exists());
 
     let (code, value) = search(&sandbox, &["standalone_marker"]);
     assert_eq!(code, 0, "{value}");
