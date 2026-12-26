@@ -65,7 +65,7 @@ follow_symlinks = false
 include_hidden = false
 include_non_git = false
 max_file_size_kb = 1024
-# 0 selects available parallelism; indexing is sequential and does not use this yet.
+# 0 selects available parallelism; values bound file read/hash/extract worker threads.
 workers = 0
 watch = false
 debounce_ms = 500
@@ -117,7 +117,7 @@ color = "auto"
 | `include_hidden` | boolean | `false` | `true` or `false`. Include hidden files/directories. `.git` is always excluded. | Phase 1 (active) |
 | `include_non_git` | boolean | `false` | `true` or `false`. Index a root that is not inside a Git repository as a plain-folder repository when no Git repository was found under that root. | Phase 1 (active) |
 | `max_file_size_kb` | integer | `1024` | `1..=1048576` kibibytes (1 KiB to 1 GiB). Larger files are skipped and counted. | Phase 1 (active) |
-| `workers` | integer | `0` | `0..=256`. `0` means use available parallelism. Accepted and validated; Phase 1 indexing is sequential and does not use this setting yet. | Phase 1 validation; worker pool later |
+| `workers` | integer | `0` | `0..=256`. `0` means use available parallelism. Values above 0 bound file read/hash/extract worker threads; database writes stay on one thread. | Phase 1 (active) |
 | `watch` | boolean | `false` | `true` or `false`. Enable near-real-time incremental updates in daemon/watch mode. | Phase 4 |
 | `debounce_ms` | integer | `500` | `0..=60000` milliseconds. Quiet period before a watcher batch starts. | Phase 4 |
 
@@ -280,4 +280,4 @@ aether status
 - **Nearest project file only** keeps precedence predictable. Nested project files are not cascaded; the nearest one is the project layer.
 - **Arrays replace rather than append** makes overriding deterministic; a project that wants a different root set must restate it.
 - **Uniform dot-directories** simplify documentation and support across operating systems, at the cost of not matching native platform conventions by default.
-- **Later-phase keys** (`[git]`, `[embeddings]`, watcher keys, and `index.workers`) are accepted and validated now so configuration files are forward-compatible. `status` states clearly which capabilities exist in the current build.
+- **Later-phase keys** (`[git]`, `[embeddings]`, and watcher keys) are accepted and validated now so configuration files are forward-compatible. `status` states clearly which capabilities exist in the current build.

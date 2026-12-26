@@ -6,8 +6,10 @@
 //! with deterministic tie-breaking and filtered to active repositories, files,
 //! and symbols. Reported scores are scaled so the best hit for a query is 1.0.
 
-use rusqlite::params_from_iter;
+use std::path::Path;
+
 use rusqlite::types::Value;
+use rusqlite::{Connection, params, params_from_iter};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -17,6 +19,13 @@ use crate::storage::{Database, StorageError};
 const MAX_QUERY_TERMS: usize = 12;
 const MAX_QUERY_TERM_CHARS: usize = 64;
 const MAX_DOCUMENTATION_CHARS: usize = 400;
+const HIGH_CARDINALITY_THRESHOLD: usize = 1_024;
+
+const RESULT_COLUMNS: &str =
+    "SELECT s.id, s.symbol_key, s.name, s.qualified_name, s.kind, s.language,
+                s.signature, s.documentation, s.visibility, s.is_exported, s.complexity,
+                s.start_line, s.start_column, s.end_line, s.end_column,
+                f.id, f.path, r.id, r.name,";
 
 const ALLOWED_LANGUAGES: &[&str] = &[
     "rust",
@@ -170,7 +179,12 @@ pub fn search_symbols(
     if tokens.is_empty() {
         return Err(SearchError::InvalidQuery);
     }
-    let fts_query = tokens
+    let exact_fts_query = tokens
+        .iter()
+        .map(|token| format!("\"{token}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let prefix_fts_query = tokens
         .iter()
         .map(|token| format!("\"{token}\"*"))
         .collect::<Vec<_>>()
@@ -194,13 +208,12 @@ pub fn search_symbols(
         None => config.search.default_limit.clamp(1, max_limit),
     };
 
-    let mut values: Vec<Value> = vec![Value::Text(fts_query)];
-    let mut conditions: Vec<&str> = vec![
-        "symbols_fts MATCH ?",
+    let mut filter_conditions: Vec<&str> = vec![
         "s.deleted_at IS NULL",
         "f.deleted_at IS NULL",
         "r.deleted_at IS NULL",
     ];
+    let mut filter_values: Vec<Value> = Vec::new();
 
     let language = normalized_filter(filters.language.as_deref());
     if let Some(language) = &language {
@@ -210,8 +223,8 @@ pub fn search_symbols(
                 allowed: ALLOWED_LANGUAGES.join(", "),
             });
         }
-        conditions.push("f.language = ?");
-        values.push(Value::Text(language.clone()));
+        filter_conditions.push("f.language = ?");
+        filter_values.push(Value::Text(language.clone()));
     }
 
     let kind = normalized_filter(filters.kind.as_deref());
@@ -222,63 +235,138 @@ pub fn search_symbols(
                 allowed: ALLOWED_KINDS.join(", "),
             });
         }
-        conditions.push("s.kind = ?");
-        values.push(Value::Text(kind.clone()));
+        filter_conditions.push("s.kind = ?");
+        filter_values.push(Value::Text(kind.clone()));
     }
 
     let repo = normalized_filter(filters.repo.as_deref());
     if let Some(repo) = &repo {
-        conditions.push("(r.id = ? OR r.name = ? COLLATE NOCASE)");
-        values.push(Value::Text(repo.clone()));
-        values.push(Value::Text(repo.clone()));
+        filter_conditions.push("(r.id = ? OR r.name = ? COLLATE NOCASE)");
+        filter_values.push(Value::Text(repo.clone()));
+        filter_values.push(Value::Text(repo.clone()));
     }
 
+    let db_path = db.path().to_path_buf();
+    let probe_cap = HIGH_CARDINALITY_THRESHOLD + 1;
+    let exact_matches = count_fts_matches(db.connection(), &exact_fts_query, probe_cap, &db_path)?;
+    let prefix_fast_path = if exact_matches > HIGH_CARDINALITY_THRESHOLD {
+        false
+    } else {
+        let prefix_matches =
+            count_fts_matches(db.connection(), &prefix_fts_query, probe_cap, &db_path)?;
+        if prefix_matches <= HIGH_CARDINALITY_THRESHOLD {
+            let mut conditions = vec![
+                "symbols_fts MATCH ?",
+                "rank MATCH 'bm25(10.0, 5.0, 2.0, 1.0)'",
+            ];
+            conditions.extend(filter_conditions.iter().copied());
+            let mut values = vec![Value::Text(prefix_fts_query)];
+            values.extend(filter_values.iter().cloned());
+            values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+            let sql = format!(
+                "{RESULT_COLUMNS}
+                 -rank AS score
+                 FROM symbols_fts
+                 JOIN symbols s ON s.id = symbols_fts.rowid
+                 JOIN files f ON f.id = s.file_id
+                 JOIN repositories r ON r.id = f.repo_id
+                 WHERE {}
+                 ORDER BY rank
+                 LIMIT ?",
+                conditions.join(" AND ")
+            );
+            let results = query_results(db.connection(), &sql, values, &db_path)?;
+            return Ok(finish_search_results(query, limit, results));
+        }
+        true
+    };
+
+    // Very common terms match thousands of symbols. FTS5 must score every
+    // match before BM25 can order them, so use a bounded rowid-order scan for
+    // this case and keep the full BM25 path for selective queries.
+    let fast_query = if prefix_fast_path {
+        prefix_fts_query
+    } else {
+        exact_fts_query
+    };
+    let mut conditions = vec!["symbols_fts MATCH ?"];
+    conditions.extend(filter_conditions.iter().copied());
+    let mut values = vec![Value::Text(fast_query)];
+    values.extend(filter_values);
+    values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     let sql = format!(
-        "SELECT s.id, s.symbol_key, s.name, s.qualified_name, s.kind, s.language,
-                s.signature, s.documentation, s.visibility, s.is_exported, s.complexity,
-                s.start_line, s.start_column, s.end_line, s.end_column,
-                f.id, f.path, r.id, r.name,
-                -bm25(symbols_fts, 10.0, 5.0, 2.0, 1.0) AS score
+        "{RESULT_COLUMNS}
+         1.0 AS score
          FROM symbols_fts
          JOIN symbols s ON s.id = symbols_fts.rowid
          JOIN files f ON f.id = s.file_id
          JOIN repositories r ON r.id = f.repo_id
          WHERE {}
-         ORDER BY score DESC, r.id ASC, f.path ASC, s.start_line ASC, s.id ASC
+         ORDER BY symbols_fts.rowid
          LIMIT ?",
         conditions.join(" AND ")
     );
-    values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+    let results = query_results(db.connection(), &sql, values, &db_path)?;
+    Ok(finish_search_results(query, limit, results))
+}
 
-    let db_path = db.path().to_path_buf();
-    let mut statement = db.connection().prepare(&sql).map_err(|source| {
-        SearchError::Storage(StorageError::Sqlite {
-            path: db_path.clone(),
-            source,
-        })
-    })?;
+fn count_fts_matches(
+    connection: &Connection,
+    fts_query: &str,
+    cap: usize,
+    db_path: &Path,
+) -> Result<usize, SearchError> {
+    let mut statement = connection
+        .prepare_cached("SELECT rowid FROM symbols_fts WHERE symbols_fts MATCH ? LIMIT ?")
+        .map_err(|source| search_storage_error(db_path, source))?;
+    let rows = statement
+        .query_map(
+            params![fts_query, i64::try_from(cap).unwrap_or(i64::MAX)],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|source| search_storage_error(db_path, source))?;
+    let mut count = 0_usize;
+    for row in rows {
+        row.map_err(|source| search_storage_error(db_path, source))?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn query_results(
+    connection: &Connection,
+    sql: &str,
+    values: Vec<Value>,
+    db_path: &Path,
+) -> Result<Vec<SearchResult>, SearchError> {
+    let mut statement = connection
+        .prepare_cached(sql)
+        .map_err(|source| search_storage_error(db_path, source))?;
     let rows = statement
         .query_map(params_from_iter(values), row_to_result)
-        .map_err(|source| {
-            SearchError::Storage(StorageError::Sqlite {
-                path: db_path.clone(),
-                source,
-            })
-        })?;
+        .map_err(|source| search_storage_error(db_path, source))?;
     let mut results = Vec::new();
     for row in rows {
-        let result = row.map_err(|source| {
-            SearchError::Storage(StorageError::Sqlite {
-                path: db_path.clone(),
-                source,
-            })
-        })?;
-        results.push(result);
+        results.push(row.map_err(|source| search_storage_error(db_path, source))?);
     }
+    Ok(results)
+}
 
-    // SQLite's bm25() values are small negative numbers and the absolute scale
-    // depends on corpus statistics. Ranking is already final, so scale the hits
-    // relative to the best one for a stable, readable 0..=1 score.
+fn finish_search_results(
+    query: &str,
+    limit: usize,
+    mut results: Vec<SearchResult>,
+) -> SearchResults {
+    results.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| left.repo_id.cmp(&right.repo_id))
+            .then_with(|| left.path.cmp(&right.path))
+            .then_with(|| left.start_line.cmp(&right.start_line))
+            .then_with(|| left.symbol_id.cmp(&right.symbol_id))
+    });
+
     let best = results
         .iter()
         .map(|result| result.score)
@@ -293,10 +381,17 @@ pub fn search_symbols(
         }
     }
 
-    Ok(SearchResults {
+    SearchResults {
         query: query.trim().to_owned(),
         limit,
         results,
+    }
+}
+
+fn search_storage_error(path: &Path, source: rusqlite::Error) -> SearchError {
+    SearchError::Storage(StorageError::Sqlite {
+        path: path.to_path_buf(),
+        source,
     })
 }
 

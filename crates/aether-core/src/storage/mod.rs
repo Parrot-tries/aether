@@ -236,6 +236,8 @@ fn configure(conn: &Connection, path: &Path, busy_timeout_ms: u64) -> Result<(),
         .map_err(sqlite)?;
     conn.pragma_update(None, "temp_store", "MEMORY")
         .map_err(sqlite)?;
+    conn.execute_batch("PRAGMA cache_size = -65536")
+        .map_err(sqlite)?;
     conn.pragma_update(None, "mmap_size", 268_435_456_i64)
         .map_err(sqlite)?;
     Ok(())

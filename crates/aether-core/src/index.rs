@@ -15,15 +15,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aether_extractors::{
-    ExtractInput, ExtractedFile, ExtractedRelationship, ExtractorRegistry, Language, Visibility,
+    ExtractInput, ExtractedFile, ExtractedRelationship, ExtractorRegistry, Language,
     builtin_registry, detect_language,
 };
 use ignore::WalkBuilder;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+    types::Value,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -38,6 +42,30 @@ pub const STALE_RUN_SECONDS: i64 = 120;
 const MAX_WARNINGS_PER_REPOSITORY: usize = 200;
 const MAX_LISTED_RELATIONSHIPS: usize = 20_000;
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+const BULK_FTS_MIN_SYMBOLS: usize = 512;
+const SYMBOL_INSERT_BATCH: usize = 100;
+
+const DROP_FTS_TRIGGERS_SQL: &str = "
+DROP TRIGGER IF EXISTS symbols_fts_after_insert;
+DROP TRIGGER IF EXISTS symbols_fts_after_delete;
+DROP TRIGGER IF EXISTS symbols_fts_after_update;";
+
+const CREATE_FTS_TRIGGERS_SQL: &str = "
+CREATE TRIGGER symbols_fts_after_insert AFTER INSERT ON symbols BEGIN
+    INSERT INTO symbols_fts(rowid, name, qualified_name, signature, documentation)
+    VALUES (new.id, new.name, new.qualified_name, new.signature, new.documentation);
+END;
+CREATE TRIGGER symbols_fts_after_delete AFTER DELETE ON symbols BEGIN
+    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, signature, documentation)
+    VALUES ('delete', old.id, old.name, old.qualified_name, old.signature, old.documentation);
+END;
+CREATE TRIGGER symbols_fts_after_update
+AFTER UPDATE OF name, qualified_name, signature, documentation ON symbols BEGIN
+    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, signature, documentation)
+    VALUES ('delete', old.id, old.name, old.qualified_name, old.signature, old.documentation);
+    INSERT INTO symbols_fts(rowid, name, qualified_name, signature, documentation)
+    VALUES (new.id, new.name, new.qualified_name, new.signature, new.documentation);
+END;";
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -326,6 +354,7 @@ struct MetadataUpdate {
 
 struct ScanOutcome {
     changed_files: Vec<ExtractedFile>,
+    new_files: HashSet<String>,
     metadata_updates: Vec<MetadataUpdate>,
     removed_file_ids: Vec<i64>,
     files_seen: u64,
@@ -338,6 +367,22 @@ struct ScanOutcome {
     files_binary: u64,
     warnings: Vec<String>,
     warnings_omitted: u64,
+}
+
+struct ScanTask {
+    relative: String,
+    absolute: PathBuf,
+    language: Language,
+    size_bytes: u64,
+    mtime_ns: i64,
+    existing: Option<ExistingFile>,
+}
+
+enum TaskResult {
+    Indexed(ExtractedFile),
+    MetadataUpdated(MetadataUpdate),
+    Binary,
+    Failed(String),
 }
 
 struct ApplyResult {
@@ -561,9 +606,9 @@ fn scan_repository(
         load_existing_files(connection, &repository.id)
             .map_err(|source| sqlite_error(&db_path, source))?
     };
-    let mut changed_files: Vec<ExtractedFile> = Vec::new();
     let mut metadata_updates: Vec<MetadataUpdate> = Vec::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut tasks: Vec<ScanTask> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut warnings_omitted = 0_u64;
     let mut unsupported_languages: HashSet<Language> = HashSet::new();
@@ -584,7 +629,7 @@ fn scan_repository(
         let Some(language) = detect_language(&absolute) else {
             continue;
         };
-        let Some(extractor) = registry.get(language) else {
+        if registry.get(language).is_none() {
             files_unsupported += 1;
             if unsupported_languages.insert(language) {
                 push_warning(
@@ -634,80 +679,130 @@ fn scan_repository(
             continue;
         }
 
-        let bytes = match fs::read(&absolute) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                files_failed += 1;
-                push_warning(
-                    &mut warnings,
-                    &mut warnings_omitted,
-                    format!("could not read `{relative}`: {error}"),
-                );
-                continue;
-            }
-        };
-        if bytes.iter().take(8_192).any(|byte| *byte == 0) {
-            files_binary += 1;
-            continue;
-        }
-        let source = match std::str::from_utf8(&bytes) {
-            Ok(source) => source,
-            Err(error) => {
-                files_failed += 1;
-                push_warning(
-                    &mut warnings,
-                    &mut warnings_omitted,
-                    format!("skipped `{relative}`: not valid UTF-8 ({error})"),
-                );
-                continue;
-            }
-        };
-
-        let content_hash = hex::encode(Sha256::digest(&bytes));
-        if !force
-            && let Some(file) = existing_file
-            && file.active
-            && file.content_hash == content_hash
-        {
-            metadata_updates.push(MetadataUpdate {
-                file_id: file.id,
-                size_bytes,
-                mtime_ns,
-                indexed_at: unix_now_secs().max(started_at),
-            });
-            files_skipped += 1;
-            seen_paths.insert(relative);
-            continue;
-        }
-
-        let relative_path = Path::new(&relative);
-        let line_count = u32::try_from(source.lines().count()).unwrap_or(u32::MAX);
-        let is_generated = is_generated_source(&relative, source);
-        let input = ExtractInput {
-            relative_path,
+        tasks.push(ScanTask {
+            relative,
+            absolute,
             language,
-            source,
-            content_hash: &content_hash,
             size_bytes,
             mtime_ns,
-            line_count,
-            is_generated,
-        };
-        match extractor.extract(&input) {
-            Ok(extracted) => {
-                files_indexed += 1;
-                seen_paths.insert(relative);
-                changed_files.push(extracted);
-            }
-            Err(error) => {
-                files_failed += 1;
-                push_warning(&mut warnings, &mut warnings_omitted, error.to_string());
-            }
-        }
+            existing: existing_file.cloned(),
+        });
 
         if last_heartbeat.elapsed().as_secs() >= 5 {
             heartbeat(db, run_id, &repository.name, started_at)?;
             last_heartbeat = Instant::now();
+        }
+    }
+
+    let worker_count = scan_worker_count(config.index.workers, tasks.len());
+    let outcomes = if worker_count <= 1 {
+        let mut outcomes = Vec::with_capacity(tasks.len());
+        for task in &tasks {
+            outcomes.push(Some(process_scan_task(task, registry, force, started_at)));
+            if last_heartbeat.elapsed().as_secs() >= 5 {
+                heartbeat(db, run_id, &repository.name, started_at)?;
+                last_heartbeat = Instant::now();
+            }
+        }
+        outcomes
+    } else {
+        let next = AtomicUsize::new(0);
+        let (sender, receiver) = mpsc::sync_channel::<(usize, TaskResult)>(worker_count * 2);
+        std::thread::scope(|scope| -> Result<Vec<Option<TaskResult>>, IndexError> {
+            let mut handles = Vec::with_capacity(worker_count);
+            for worker_index in 0..worker_count {
+                let sender = sender.clone();
+                let tasks = &tasks;
+                let next = &next;
+                let handle = std::thread::Builder::new()
+                    .name(format!("aether-index-{worker_index}"))
+                    .spawn_scoped(scope, move || {
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            if index >= tasks.len() {
+                                break;
+                            }
+                            let result =
+                                process_scan_task(&tasks[index], registry, force, started_at);
+                            if sender.send((index, result)).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .map_err(|error| IndexError::Repository {
+                        repository: repository.name.clone(),
+                        message: format!("could not start indexing worker: {error}"),
+                    })?;
+                handles.push(handle);
+            }
+            drop(sender);
+
+            let mut outcomes: Vec<Option<TaskResult>> = (0..tasks.len()).map(|_| None).collect();
+            let mut received = 0_usize;
+            while received < tasks.len() {
+                let Ok((index, result)) = receiver.recv() else {
+                    break;
+                };
+                if outcomes[index].replace(result).is_none() {
+                    received += 1;
+                }
+                if last_heartbeat.elapsed().as_secs() >= 5 {
+                    heartbeat(db, run_id, &repository.name, started_at)?;
+                    last_heartbeat = Instant::now();
+                }
+            }
+            drop(receiver);
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(IndexError::Repository {
+                        repository: repository.name.clone(),
+                        message: "an indexing worker stopped unexpectedly".to_owned(),
+                    });
+                }
+            }
+            if received != tasks.len() {
+                return Err(IndexError::Repository {
+                    repository: repository.name.clone(),
+                    message: format!(
+                        "indexing workers returned {received} of {} file results",
+                        tasks.len()
+                    ),
+                });
+            }
+            Ok(outcomes)
+        })?
+    };
+
+    let mut changed_files: Vec<ExtractedFile> = Vec::new();
+    let mut new_files: HashSet<String> = HashSet::new();
+    for (task, outcome) in tasks.iter().zip(outcomes) {
+        match outcome {
+            Some(TaskResult::Indexed(extracted)) => {
+                files_indexed += 1;
+                seen_paths.insert(task.relative.clone());
+                if task.existing.is_none() {
+                    new_files.insert(task.relative.clone());
+                }
+                changed_files.push(extracted);
+            }
+            Some(TaskResult::MetadataUpdated(update)) => {
+                metadata_updates.push(update);
+                files_skipped += 1;
+                seen_paths.insert(task.relative.clone());
+            }
+            Some(TaskResult::Binary) => {
+                files_binary += 1;
+            }
+            Some(TaskResult::Failed(message)) => {
+                files_failed += 1;
+                push_warning(&mut warnings, &mut warnings_omitted, message);
+            }
+            None => {
+                return Err(IndexError::Repository {
+                    repository: repository.name.clone(),
+                    message: format!("indexing returned no result for `{}`", task.relative),
+                });
+            }
         }
     }
 
@@ -720,6 +815,7 @@ fn scan_repository(
 
     Ok(ScanOutcome {
         changed_files,
+        new_files,
         metadata_updates,
         removed_file_ids,
         files_seen,
@@ -733,6 +829,84 @@ fn scan_repository(
         warnings,
         warnings_omitted,
     })
+}
+
+fn scan_worker_count(configured: u16, task_count: usize) -> usize {
+    if task_count == 0 {
+        return 1;
+    }
+    let requested = if configured == 0 {
+        std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(1)
+    } else {
+        usize::from(configured)
+    };
+    requested.clamp(1, task_count)
+}
+
+fn process_scan_task(
+    task: &ScanTask,
+    registry: &ExtractorRegistry,
+    force: bool,
+    started_at: i64,
+) -> TaskResult {
+    let Some(extractor) = registry.get(task.language) else {
+        return TaskResult::Failed(format!(
+            "skipped `{}`: no extractor is registered for {} in this build",
+            task.relative, task.language
+        ));
+    };
+    let bytes = match fs::read(&task.absolute) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return TaskResult::Failed(format!("could not read `{}`: {error}", task.relative));
+        }
+    };
+    if bytes.iter().take(8_192).any(|byte| *byte == 0) {
+        return TaskResult::Binary;
+    }
+    let source = match std::str::from_utf8(&bytes) {
+        Ok(source) => source,
+        Err(error) => {
+            return TaskResult::Failed(format!(
+                "skipped `{}`: not valid UTF-8 ({error})",
+                task.relative
+            ));
+        }
+    };
+
+    let content_hash = hex::encode(Sha256::digest(&bytes));
+    if !force
+        && let Some(file) = &task.existing
+        && file.active
+        && file.content_hash == content_hash
+    {
+        return TaskResult::MetadataUpdated(MetadataUpdate {
+            file_id: file.id,
+            size_bytes: task.size_bytes,
+            mtime_ns: task.mtime_ns,
+            indexed_at: unix_now_secs().max(started_at),
+        });
+    }
+
+    let relative_path = Path::new(&task.relative);
+    let line_count = u32::try_from(count_lines(source)).unwrap_or(u32::MAX);
+    let is_generated = is_generated_source(&task.relative, source);
+    let input = ExtractInput {
+        relative_path,
+        language: task.language,
+        source,
+        content_hash: &content_hash,
+        size_bytes: task.size_bytes,
+        mtime_ns: task.mtime_ns,
+        line_count,
+        is_generated,
+    };
+    match extractor.extract(&input) {
+        Ok(extracted) => TaskResult::Indexed(extracted),
+        Err(error) => TaskResult::Failed(error.to_string()),
+    }
 }
 
 fn heartbeat(
@@ -758,6 +932,15 @@ fn heartbeat(
         });
     }
     Ok(())
+}
+
+fn count_lines(source: &str) -> usize {
+    let bytes = source.as_bytes();
+    if bytes.is_empty() {
+        return 0;
+    }
+    let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
+    newlines + usize::from(!bytes.ends_with(b"\n"))
 }
 
 fn collect_candidate_files(
@@ -903,6 +1086,17 @@ fn apply_transaction(
     let mut relationships_written = 0_u64;
     let mut extra_warnings: Vec<String> = Vec::new();
     let mut listed_relationships = 0_usize;
+    let changed_symbols: usize = scan
+        .changed_files
+        .iter()
+        .map(|file| file.symbols.len())
+        .sum();
+    let bulk_fts = changed_symbols >= BULK_FTS_MIN_SYMBOLS;
+    if bulk_fts {
+        transaction
+            .execute_batch(DROP_FTS_TRIGGERS_SQL)
+            .map_err(|source| sqlite_error(&db_path, source))?;
+    }
 
     for extracted in &scan.changed_files {
         let relative =
@@ -927,52 +1121,80 @@ fn apply_transaction(
             }
         }
 
+        let mut write_state = FileWriteState {
+            warnings: &mut extra_warnings,
+            listed_relationships: &mut listed_relationships,
+        };
         let (file_symbols, file_relationships) = write_file(
             &transaction,
             &repository.id,
             extracted,
             &relative,
+            scan.new_files.contains(&relative),
             finished_at,
-            &mut extra_warnings,
-            &mut listed_relationships,
+            &mut write_state,
         )
         .map_err(|source| sqlite_error(&db_path, source))?;
         symbols_written = symbols_written.saturating_add(file_symbols);
         relationships_written = relationships_written.saturating_add(file_relationships);
     }
 
-    for update in &scan.metadata_updates {
-        let size = i64::try_from(update.size_bytes).unwrap_or(i64::MAX);
+    if bulk_fts {
         transaction
-            .execute(
-                "UPDATE files
-                 SET size_bytes = ?1, mtime_ns = ?2, indexed_at = ?3
-                 WHERE id = ?4 AND deleted_at IS NULL",
-                params![size, update.mtime_ns, update.indexed_at, update.file_id],
-            )
+            .execute_batch(CREATE_FTS_TRIGGERS_SQL)
+            .map_err(|source| sqlite_error(&db_path, source))?;
+        transaction
+            .execute("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild')", [])
             .map_err(|source| sqlite_error(&db_path, source))?;
     }
 
-    for file_id in &scan.removed_file_ids {
-        transaction
-            .execute(
+    if !scan.metadata_updates.is_empty() {
+        let mut update_file = transaction
+            .prepare_cached(
+                "UPDATE files
+                 SET size_bytes = ?1, mtime_ns = ?2, indexed_at = ?3
+                 WHERE id = ?4 AND deleted_at IS NULL",
+            )
+            .map_err(|source| sqlite_error(&db_path, source))?;
+        for update in &scan.metadata_updates {
+            let size = i64::try_from(update.size_bytes).unwrap_or(i64::MAX);
+            update_file
+                .execute(params![
+                    size,
+                    update.mtime_ns,
+                    update.indexed_at,
+                    update.file_id
+                ])
+                .map_err(|source| sqlite_error(&db_path, source))?;
+        }
+    }
+
+    if !scan.removed_file_ids.is_empty() {
+        let mut delete_embeddings = transaction
+            .prepare_cached(
                 "DELETE FROM embeddings
                  WHERE file_id = ?1 OR symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
-                params![file_id],
             )
             .map_err(|source| sqlite_error(&db_path, source))?;
-        transaction
-            .execute(
+        let mut delete_symbols = transaction
+            .prepare_cached(
                 "UPDATE symbols SET deleted_at = ?1 WHERE file_id = ?2 AND deleted_at IS NULL",
-                params![finished_at, file_id],
             )
             .map_err(|source| sqlite_error(&db_path, source))?;
-        transaction
-            .execute(
-                "UPDATE files SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-                params![finished_at, file_id],
-            )
+        let mut delete_file = transaction
+            .prepare_cached("UPDATE files SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL")
             .map_err(|source| sqlite_error(&db_path, source))?;
+        for file_id in &scan.removed_file_ids {
+            delete_embeddings
+                .execute(params![file_id])
+                .map_err(|source| sqlite_error(&db_path, source))?;
+            delete_symbols
+                .execute(params![finished_at, file_id])
+                .map_err(|source| sqlite_error(&db_path, source))?;
+            delete_file
+                .execute(params![finished_at, file_id])
+                .map_err(|source| sqlite_error(&db_path, source))?;
+        }
     }
 
     let language_stats = language_stats_json(&transaction, &repository.id)
@@ -1041,81 +1263,88 @@ fn apply_transaction(
     })
 }
 
+struct FileWriteState<'a> {
+    warnings: &'a mut Vec<String>,
+    listed_relationships: &'a mut usize,
+}
+
 fn write_file(
     transaction: &Transaction<'_>,
     repo_id: &str,
     extracted: &ExtractedFile,
     relative: &str,
+    is_new_file: bool,
     finished_at: i64,
-    warnings: &mut Vec<String>,
-    listed_relationships: &mut usize,
+    state: &mut FileWriteState<'_>,
 ) -> Result<(u64, u64), rusqlite::Error> {
+    let warnings = &mut *state.warnings;
+    let listed_relationships = &mut *state.listed_relationships;
     let size_bytes = i64::try_from(extracted.size_bytes).unwrap_or(i64::MAX);
     let line_count = i64::from(extracted.line_count);
     let is_generated = if extracted.is_generated { 1_i64 } else { 0_i64 };
-    let file_id: i64 = transaction.query_row(
-        "INSERT INTO files
-             (repo_id, path, language, content_hash, size_bytes, mtime_ns,
-              line_count, is_generated, indexed_at, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
-         ON CONFLICT(repo_id, path) DO UPDATE SET
-             language = excluded.language,
-             content_hash = excluded.content_hash,
-             size_bytes = excluded.size_bytes,
-             mtime_ns = excluded.mtime_ns,
-             line_count = excluded.line_count,
-             is_generated = excluded.is_generated,
-             indexed_at = excluded.indexed_at,
-             deleted_at = NULL
-         RETURNING id",
-        params![
-            repo_id,
-            relative,
-            extracted.language.as_str(),
-            &extracted.content_hash,
-            size_bytes,
-            extracted.mtime_ns,
-            line_count,
-            is_generated,
-            finished_at
-        ],
-        |row| row.get(0),
-    )?;
+    let file_id: i64 = {
+        let mut insert_file = transaction.prepare_cached(
+            "INSERT INTO files
+                 (repo_id, path, language, content_hash, size_bytes, mtime_ns,
+                  line_count, is_generated, indexed_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
+             ON CONFLICT(repo_id, path) DO UPDATE SET
+                 language = excluded.language,
+                 content_hash = excluded.content_hash,
+                 size_bytes = excluded.size_bytes,
+                 mtime_ns = excluded.mtime_ns,
+                 line_count = excluded.line_count,
+                 is_generated = excluded.is_generated,
+                 indexed_at = excluded.indexed_at,
+                 deleted_at = NULL
+             RETURNING id",
+        )?;
+        insert_file.query_row(
+            params![
+                repo_id,
+                relative,
+                extracted.language.as_str(),
+                &extracted.content_hash,
+                size_bytes,
+                extracted.mtime_ns,
+                line_count,
+                is_generated,
+                finished_at
+            ],
+            |row| row.get(0),
+        )?
+    };
 
-    transaction.execute(
-        "DELETE FROM embeddings
-         WHERE file_id = ?1 OR symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
-        params![file_id],
-    )?;
-    transaction.execute(
-        "DELETE FROM relationships WHERE source_file_id = ?1",
-        params![file_id],
-    )?;
-    transaction.execute(
-        "UPDATE symbols SET deleted_at = ?1 WHERE file_id = ?2 AND deleted_at IS NULL",
-        params![finished_at, file_id],
-    )?;
+    if !is_new_file {
+        let mut delete_embeddings = transaction.prepare_cached(
+            "DELETE FROM embeddings
+             WHERE file_id = ?1 OR symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+        )?;
+        delete_embeddings.execute(params![file_id])?;
+        let mut delete_relationships =
+            transaction.prepare_cached("DELETE FROM relationships WHERE source_file_id = ?1")?;
+        delete_relationships.execute(params![file_id])?;
+        let mut delete_symbols = transaction.prepare_cached(
+            "UPDATE symbols SET deleted_at = ?1 WHERE file_id = ?2 AND deleted_at IS NULL",
+        )?;
+        delete_symbols.execute(params![finished_at, file_id])?;
+    }
 
-    let mut symbols_by_key: HashMap<&str, (i64, &str)> =
+    let mut symbols_by_key: HashMap<String, (i64, String)> =
         HashMap::with_capacity(extracted.symbols.len());
-    for symbol in &extracted.symbols {
-        let visibility = symbol.visibility.map(Visibility::as_str);
-        let is_exported = if symbol.is_exported { 1_i64 } else { 0_i64 };
-        let start_line = i64::from(symbol.start_line);
-        let start_column = i64::from(symbol.start_column);
-        let end_line = i64::from(symbol.end_line);
-        let end_column = i64::from(symbol.end_column);
-        let start_byte = i64::try_from(symbol.start_byte).unwrap_or(i64::MAX);
-        let end_byte = i64::try_from(symbol.end_byte).unwrap_or(i64::MAX);
-        let complexity = i64::from(symbol.complexity);
-        let symbol_id: i64 = transaction.query_row(
+    for chunk in extracted.symbols.chunks(SYMBOL_INSERT_BATCH) {
+        let row_placeholder = format!("({},NULL)", vec!["?"; 18].join(","));
+        let placeholders = (0..chunk.len())
+            .map(|_| row_placeholder.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
             "INSERT INTO symbols
                  (file_id, symbol_key, name, qualified_name, kind, language,
                   start_line, start_column, end_line, end_column, start_byte, end_byte,
                   signature, documentation, visibility, is_exported, complexity,
                   updated_at, deleted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                     ?13, ?14, ?15, ?16, ?17, ?18, NULL)
+             VALUES {placeholders}
              ON CONFLICT(file_id, symbol_key) DO UPDATE SET
                  name = excluded.name,
                  qualified_name = excluded.qualified_name,
@@ -1134,33 +1363,58 @@ fn write_file(
                  complexity = excluded.complexity,
                  updated_at = excluded.updated_at,
                  deleted_at = NULL
-             RETURNING id",
-            params![
-                file_id,
-                &symbol.symbol_key,
-                &symbol.name,
-                &symbol.qualified_name,
-                symbol.kind.as_str(),
-                extracted.language.as_str(),
-                start_line,
-                start_column,
-                end_line,
-                end_column,
-                start_byte,
-                end_byte,
-                symbol.signature.as_deref(),
-                symbol.documentation.as_deref(),
-                visibility,
-                is_exported,
-                complexity,
-                finished_at
-            ],
-            |row| row.get(0),
-        )?;
-        symbols_by_key.insert(
-            symbol.symbol_key.as_str(),
-            (symbol_id, symbol.name.as_str()),
+             RETURNING id, symbol_key, name"
         );
+        let mut statement = transaction.prepare(&sql)?;
+        let mut values: Vec<Value> = Vec::with_capacity(chunk.len() * 18);
+        for symbol in chunk {
+            values.push(Value::Integer(file_id));
+            values.push(Value::Text(symbol.symbol_key.clone()));
+            values.push(Value::Text(symbol.name.clone()));
+            values.push(Value::Text(symbol.qualified_name.clone()));
+            values.push(Value::Text(symbol.kind.as_str().to_owned()));
+            values.push(Value::Text(extracted.language.as_str().to_owned()));
+            values.push(Value::Integer(i64::from(symbol.start_line)));
+            values.push(Value::Integer(i64::from(symbol.start_column)));
+            values.push(Value::Integer(i64::from(symbol.end_line)));
+            values.push(Value::Integer(i64::from(symbol.end_column)));
+            values.push(Value::Integer(
+                i64::try_from(symbol.start_byte).unwrap_or(i64::MAX),
+            ));
+            values.push(Value::Integer(
+                i64::try_from(symbol.end_byte).unwrap_or(i64::MAX),
+            ));
+            values.push(
+                symbol
+                    .signature
+                    .as_ref()
+                    .map(|value| Value::Text(value.clone()))
+                    .unwrap_or(Value::Null),
+            );
+            values.push(
+                symbol
+                    .documentation
+                    .as_ref()
+                    .map(|value| Value::Text(value.clone()))
+                    .unwrap_or(Value::Null),
+            );
+            values.push(
+                symbol
+                    .visibility
+                    .map(|visibility| Value::Text(visibility.as_str().to_owned()))
+                    .unwrap_or(Value::Null),
+            );
+            values.push(Value::Integer(if symbol.is_exported { 1 } else { 0 }));
+            values.push(Value::Integer(i64::from(symbol.complexity)));
+            values.push(Value::Integer(finished_at));
+        }
+        let mut rows = statement.query(params_from_iter(values))?;
+        while let Some(row) = rows.next()? {
+            let symbol_id: i64 = row.get(0)?;
+            let symbol_key: String = row.get(1)?;
+            let symbol_name: String = row.get(2)?;
+            symbols_by_key.insert(symbol_key, (symbol_id, symbol_name));
+        }
     }
 
     let mut relationships_written = 0_u64;
@@ -1193,7 +1447,7 @@ fn write_relationship(
     file_id: i64,
     relative: &str,
     relationship: &ExtractedRelationship,
-    symbols_by_key: &HashMap<&str, (i64, &str)>,
+    symbols_by_key: &HashMap<String, (i64, String)>,
     finished_at: i64,
     warnings: &mut Vec<String>,
 ) -> Result<bool, rusqlite::Error> {
@@ -1233,7 +1487,7 @@ fn write_relationship(
         match symbols_by_key.get(target_key.as_str()) {
             Some((target_id, target_name)) => {
                 let name = if relationship.target_name.trim().is_empty() {
-                    (*target_name).to_owned()
+                    target_name.clone()
                 } else {
                     relationship.target_name.clone()
                 };
@@ -1265,24 +1519,24 @@ fn write_relationship(
 
     let source_line = relationship.source_line.map(i64::from);
     let confidence = f64::from(relationship.confidence.clamp(0.0, 1.0));
-    let changed = transaction.execute(
+    let mut insert_relationship = transaction.prepare_cached(
         "INSERT OR IGNORE INTO relationships
              (source_file_id, source_symbol_id, target_file_id, target_symbol_id,
               kind, target_name, source_line, confidence, evidence, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            file_id,
-            source_symbol_id,
-            target_file_id,
-            target_symbol_id,
-            relationship.kind.as_str(),
-            target_name,
-            source_line,
-            confidence,
-            relationship.evidence.as_deref(),
-            finished_at
-        ],
     )?;
+    let changed = insert_relationship.execute(params![
+        file_id,
+        source_symbol_id,
+        target_file_id,
+        target_symbol_id,
+        relationship.kind.as_str(),
+        target_name,
+        source_line,
+        confidence,
+        relationship.evidence.as_deref(),
+        finished_at
+    ])?;
     Ok(changed > 0)
 }
 

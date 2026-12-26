@@ -43,8 +43,8 @@ The token design, clock rules, edge cases, and subscription plan are in [docs/tr
 |---|---|
 | Configuration discovery and layered TOML | Works: global + project files, strict validation, actionable errors |
 | `aether config init / show / validate` | Works, with human and `--json` output |
-| `aether index` | Works: discovers Git repositories under roots (or given paths), optional plain folders, walks ignore rules, extracts Rust/TSX/Python, writes SQLite transactionally, skips unchanged files, removes deleted files, reports warnings, and starts the trial after the first committed index |
-| `aether search` | Works: FTS5 keyword search over symbol names, qualified names, signatures, and docs; filters by language, repository name/id, symbol kind, and limit; deterministic ranking with relative scores |
+| `aether index` | Works: discovers Git repositories under roots (or given paths), optional plain folders, walks ignore rules, reads/hashes/extracts Rust/TSX/Python in parallel, writes SQLite transactionally, skips unchanged files, removes deleted files, reports warnings, and starts the trial after the first committed index |
+| `aether search` | Works: FTS5 keyword search over symbol names, qualified names, signatures, and docs; filters by language, repository name/id, symbol kind, and limit; deterministic ranking with relative scores (BM25 for selective queries, bounded rowid-order fast path for high-cardinality common terms) |
 | `aether status` and `aether trial status` | Work; open/migrate storage as needed; never start a trial |
 | SQLite schema v1 and migration | Works: WAL, foreign keys, FTS5 symbol index, transactional writes, `index_runs` heartbeat and stale-run recovery |
 | Offline trial token and feature gate | Library is complete and tested; CLI starts it only after the first successful index commit |
@@ -59,7 +59,7 @@ The token design, clock rules, edge cases, and subscription plan are in [docs/tr
 - Files matching `.gitignore` (when `respect_gitignore` is on), `.aetherignore` (when `respect_aetherignore` is on), hidden files (unless `include_hidden` is on), `.git` internals, and nested repository directories are skipped.
 - A changed file is extracted in full. Files that are binary, larger than `max_file_size_kb`, invalid UTF-8, or fail parsing are counted and warned about; they leave no active index rows, so search never returns stale symbols from a file that cannot currently be extracted. Missing files and files that become unextractable are soft-deleted in the next committed run.
 - One repository is committed in one `BEGIN IMMEDIATE` transaction. A failed commit rolls back all writes for that repository; the previous committed snapshot stays searchable. File-level extraction failures do not abort other files.
-- Indexing is sequential in Phase 1. `index.workers` is accepted and validated but not used yet.
+- Changed files are read, hashed, and extracted in parallel using `index.workers` worker threads (`0` selects available parallelism). Results are merged in path order and database writes for a repository stay on one thread in one transaction. `watch` and `debounce_ms` remain accepted but unused.
 - Git commit/remote/branch metadata and `file_git_meta` history are not populated yet.
 
 ## Quick start
@@ -219,14 +219,14 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 CI runs formatting, linting, and tests on Ubuntu, macOS, and Windows. Tests cover configuration layering and errors, schema migration and constraints, FTS5 synchronization, corrupt and newer databases, trial lifecycle and tamper detection, clock rollback, feature gates, CLI JSON envelopes and exit codes, extractor fixtures, repository discovery, incremental indexing, deletes, filters, stale-run recovery, and first-run guidance.
 
-A one-off Phase 1 release-CLI measurement on a generated 2,000,000-line repository is recorded in [docs/architecture.md](docs/architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s against a 90 s target) and common-keyword search (about 360–650 ms against an 80 ms target) missed their targets. These are baseline measurements, not guaranteed performance.
+A release-profile Criterion run on 2026-12-26 is recorded in [docs/architecture.md](docs/architecture.md#7-performance-approach-and-benchmarks). On a generated 1,998,332-line target-scale corpus, cold indexing measured mean 54.09 s (under the 90 s target); common-keyword search measured 586 µs without a filter, 62.56 ms with a Rust filter, and 714 µs with a Python filter and limit 50; unique-symbol search measured 693 µs (all under the 80 ms target). On a 70,000-line corpus, incremental re-index measured mean 62.65 ms with no changes and 88.52 ms with one changed file (under the 3 s target). These are measurements on one Windows machine, not guaranteed performance. The pre-optimization 2,000,000-line CLI baseline (165.8 s cold index, about 360–650 ms common search) remains in the document for comparison.
 
 ## Assumptions and current limits
 
 - Phase 1 indexes Rust (`.rs`), TypeScript/TSX (`.ts`, `.tsx`, `.mts`, `.cts`), and Python (`.py`, `.pyi`). JavaScript, Ruby, Lua, and Go are recognised by language detection but have no extractor yet; detected files are counted as unsupported. Unknown extensions are ignored.
-- Indexing is sequential, and file contents are held one file at a time in memory. `index.workers`, `watch`, and `debounce_ms` are accepted by configuration validation but do not change behavior yet.
+- File reading, hashing, and extraction run on a bounded worker pool (`index.workers`; `0` selects available parallelism), while database writes stay on one thread. Changed extracted files are held in memory until their repository transaction commits. `watch` and `debounce_ms` are accepted by configuration validation but do not change behavior yet.
 - Git context (remote, branch, HEAD commit, per-file history/blame) is not collected yet; those columns stay null/empty.
-- Search is keyword-only over symbol metadata and documentation. It does not yet traverse relationship edges, perform exact-qualified-name structural queries, or use embeddings.
+- Search is keyword-only over symbol metadata and documentation. Selective queries use BM25 ranking; queries with more than 1,024 matches stream exact matches in rowid order until the limit is met. Search does not yet traverse relationship edges, perform exact-qualified-name structural queries, or use embeddings.
 - A file with syntax errors, invalid UTF-8, or binary content is not indexed. If it was indexed before, its active rows are soft-deleted on the next successful repository commit, and a warning is reported. Files larger than the configured limit are skipped without a per-file warning (the count is reported).
 - If the index commits but starting the trial fails (for example, the data directory is unwritable), the index remains valid. The command reports `trial_error` in JSON or a warning in human output, and the next successful index retries.
 - Token validity is local and tamper-evident, not tamper-proof against an owner who deletes all local state. This is an inherent trade-off of a zero-phone-home trial; see [docs/trial.md](docs/trial.md).

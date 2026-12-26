@@ -229,18 +229,18 @@ Rules enforced in review and CI:
 
 Details: [configuration.md](configuration.md).
 
-### 5.2 Repository discovery and indexer (Phase 1; parallel workers and watcher later)
+### 5.2 Repository discovery and indexer (Phase 1; watcher later)
 
 - Scans each configured root (or positional path) for directories containing `.git` (repository boundaries). Discovery stops at a repository root, so nested repositories are not indexed from a parent root. With `include_non_git = true`, a root that yielded no Git repository becomes one plain-folder repository.
 - Walking respects `.gitignore` (when enabled), `.aetherignore`, `.git` exclusion, nested-repository exclusion, hidden-file policy, symlink policy, and `max_file_size_kb`. `require_git` is disabled so `.gitignore` also applies to plain folder repositories.
 - Binary detection reads the first 8 KiB and checks for NUL bytes; binary files are skipped and counted, never decoded as source. Files that are invalid UTF-8 or exceed the size limit are also counted and leave no active rows.
 - Files with an unknown extension are ignored. Files in a detected language with no registered extractor are counted as unsupported with one warning per language per repository.
-- Incremental pass (Phase 1, sequential):
+- Incremental pass (Phase 1):
   1. Compare `(size_bytes, mtime_ns)` with the active stored row. Equal -> skip without reading content.
   2. Otherwise read the bytes and compute SHA-256. If an active row has the same hash, update size/mtime/indexed_at only and skip extraction.
   3. If the hash differs or no active row exists, re-extract. Extractors reject syntax-error trees; any failure is warned and the file leaves no active rows, so search never serves stale symbols from a file that cannot currently be extracted.
   4. Soft-deleted rows are revived if their path and symbol keys reappear. Files no longer present, or files that can no longer be extracted, are soft-deleted together with their symbols in the main transaction. Relationships are rebuilt per rewritten source file.
-- Concurrency: Phase 1 processes files sequentially on one thread and applies one repository batch in a single transaction. The `workers` setting is accepted and validated but unused; a bounded worker pool is planned for later tuning. Memory is bounded by holding one changed file's IR until the commit.
+- Concurrency: files whose `(size_bytes, mtime_ns)` matches an active row are skipped on the main thread. Remaining files are read, SHA-256 hashed, and re-extracted in parallel by `index.workers` scoped worker threads (`0` selects available parallelism), with a bounded result channel; results are merged in deterministic path order. Database writes stay on the main thread and one repository batch is applied in a single transaction. Changed extracted files are held in memory until that repository transaction commits.
 
 ### 5.3 Extractors (Rust, TypeScript/TSX, Python implemented in Phase 1)
 
@@ -257,6 +257,7 @@ Details: [schema-v1.md](schema-v1.md). Key guarantees:
 
 - SQLite WAL, `foreign_keys = ON`, synchronous `NORMAL`, configurable busy timeout.
 - Each repository's searchable state is replaced in one `BEGIN IMMEDIATE` transaction. A crash leaves the previous committed rows intact.
+- Index writes reuse prepared statements, insert symbols in 100-row batches, and set a 64 MiB SQLite page cache. When a batch changes at least 512 symbols, FTS triggers are dropped for the transaction, rows are inserted, the FTS index is rebuilt, and triggers are recreated before commit. Smaller batches rely on triggers.
 - A lightweight `index_runs` row is committed before extraction so an interrupted run is visible for diagnostics, and its heartbeat is refreshed in a short statement while scanning. The repository data itself changes only in the main transaction. Stale runs (heartbeat older than 120 seconds) are marked `failed` by `recover_stale_runs` at the start of the next index invocation.
 - Embeddings are derived data, committed in idempotent batches after the structural transaction. Each batch verifies that the owner still exists and has the same content hash. A crash leaves structural data valid and some embeddings missing; a catch-up job fills gaps.
 - Soft deletion uses `deleted_at`. Garbage collection hard-deletes after a retention window (planned default: 30 days) in batches. Cascades and FTS triggers remove dependent rows.
@@ -264,7 +265,7 @@ Details: [schema-v1.md](schema-v1.md). Key guarantees:
 
 ### 5.5 Query engine (Phase 1 keyword implemented; structural and hybrid planned)
 
-**Phase 1 implementation:** `aether-core::search::search_symbols` runs FTS5 keyword search over symbol `name`, `qualified_name`, `signature`, and `documentation` with quoted prefix terms, active-row joins, deterministic BM25 tie-breaks, and language, repository (name or ID), symbol-kind, and limit filters. Scores are scaled relative to the best hit. `--json` returns `query`, effective `limit`, and result rows with repository, path, kind, signature, documentation snippet, visibility, export flag, complexity, and line/column ranges. Relationship traversal, exact structural lookup, path/date/exported filters, semantic search, and hybrid ranking below are target behavior for later phases.
+**Phase 1 implementation:** `aether-core::search::search_symbols` runs FTS5 keyword search over symbol `name`, `qualified_name`, `signature`, and `documentation` with quoted prefix terms, active-row joins, deterministic BM25 tie-breaks, and language, repository (name or ID), symbol-kind, and limit filters. Selective queries (at most 1,024 matches) keep BM25 ranking. Common-keyword queries use a bounded exact/prefix probe and then stream matching active rows in rowid order with a stable score until the limit is met, which trades BM25 ordering for those very common terms for bounded latency. Scores are scaled relative to the best hit. `--json` returns `query`, effective `limit`, and result rows with repository, path, kind, signature, documentation snippet, visibility, export flag, complexity, and line/column ranges. Relationship traversal, exact structural lookup, path/date/exported filters, semantic search, and hybrid ranking below are target behavior for later phases.
 
 Target query pipeline:
 
@@ -336,7 +337,7 @@ Dependency isolation: `python/aether-intelligence/pyproject.toml` plus a lockfil
 
 - **Writers:** one SQLite write transaction at a time; `BEGIN IMMEDIATE` avoids upgrade deadlocks. `busy_timeout_ms` handles a second process (CLI plus desktop or daemon). Within a process, a single writer queue serializes repository commits.
 - **Readers:** WAL snapshot readers do not block the writer and see the last committed index. A search during indexing sees either the old repository state or the new one, never a mix.
-- **Parallelism:** Phase 1 reads, hashes, and extracts files sequentially. A bounded worker pool for file reading/hashing/extraction is planned for later tuning; database writes stay on one thread. Embedding inference will run in the Python worker while Rust continues extracting other repositories.
+- **Parallelism:** Phase 1 reads, hashes, and extracts changed files in parallel on a bounded `index.workers` thread pool (`0` selects available parallelism); database writes stay on one thread. Embedding inference will run in the Python worker while Rust continues extracting other repositories.
 - **Crash recovery:** at the start of the next index invocation, `index_runs` rows left in `running` with a heartbeat older than 120 seconds are marked `failed` with an interruption message, and affected repositories return to `ready` (or become `failed` if never indexed). Repository rows and all searchable child rows are only changed in the main transaction, so the previous good index is intact. License and configuration writes use atomic rename. SQLite handles WAL recovery on open.
 - **Errors:** library errors are typed with `thiserror`; user-facing messages name the path and key or operation and say what to do next. No `unwrap` or `expect` on user-controlled or fallible paths. Integer parsing, I/O, crypto, and external input all return errors.
 - **Concurrent modification:** the hash and size stored for a file come from the bytes actually read; the stored mtime comes from the stat taken before reading. If a file changes between stat and read, the next incremental pass sees a stat mismatch, reads the file, and either re-extracts it or reconciles size/mtime when the hash already matches.
@@ -346,17 +347,46 @@ Dependency isolation: `python/aether-intelligence/pyproject.toml` plus a lockfil
 
 | Target | Planned mechanism | Phase |
 |---|---|---|
-| Cold index of 2M lines < 90 s | Parallel hashing/extraction, tree-sitter parser reuse per worker, single transaction per repository, prepared statements, avoiding repeated string allocations, no embeddings inside the structural transaction | 1 (implementation), 4 (tuning) |
+| Cold index of 2M lines < 90 s | Parallel file read/hash/extraction, single transaction per repository, prepared statements, 100-row symbol inserts, bulk FTS trigger drop/rebuild above 512 changed symbols, larger SQLite page cache, no embeddings inside the structural transaction | 1 (implementation), 4 (tuning) |
 | Incremental re-index < 3 s | `(size, mtime)` fast path, per-repo change detection, only changed files parsed, FTS/trigger cost limited to changed symbols | 1 |
-| Common search < 80 ms | FTS5 + covering filters, partial indexes for active rows, bound limits, no full scans for keyword/structural; vector scan measured separately and filtered before distance computation | 1–2 |
+| Common search < 80 ms | FTS5 + covering filters, partial indexes for active rows, bound limits, no full scans for keyword/structural; selective queries keep BM25, high-cardinality queries stream exact matches in rowid order until the limit is met; vector scan measured separately and filtered before distance computation | 1–2 |
 | Resident indexer/daemon < 1.5 GB | Bounded file batches, no whole-repository AST retention, embeddings stored to SQLite in batches, bounded channel between extractors and writer | 1–4 |
 | Responsive desktop UI | Engine work off the UI thread, progress events throttled, paginated result lists, graph data projected and streamed, heavy graph renderer loaded only when needed | 3 |
 
 Criterion benchmarks live in `crates/aether-core/benches/`. `cargo bench -p aether-core` runs two targets: `indexing` (cold index of an empty database, incremental index with no file changes, incremental index after one file changes) and `search` (unique-symbol lookup, common-keyword search, and common-keyword search with language and limit filters). Each target generates a temporary Git repository with Rust, TypeScript, and Python files, indexes it, and leaves the corpus out of version control. The default corpus is 6 files per language with 16 functions per file. Set `AETHER_BENCH_FILES_PER_LANGUAGE` and `AETHER_BENCH_FUNCTIONS_PER_FILE` to scale it, for example to track the 2M-line target on a release build. Criterion reports timing distributions per benchmark; compare them over time against the targets in the table above.
 
-Still planned: walker/hash throughput, per-language extraction, structural query latency, hybrid ranking overhead, and incremental embedding catch-up. No committed benchmark corpus exists. The generated corpus is small by default, so its absolute times do not equal the release-CLI measurement below. Performance claims report hardware, repository size in lines/files, and cold/warm cache conditions.
+Still planned: separate per-language extraction and structural query benchmarks, hybrid ranking overhead, and incremental embedding catch-up. No committed benchmark corpus exists. The generated corpus is small by default, so its absolute times do not equal the release-CLI measurement below. Performance claims report hardware, repository size in lines/files, and cold/warm cache conditions.
 
-### Phase 1 CLI measurement (2026-12-25)
+### Criterion release measurement (2026-12-26)
+
+A Criterion run measured the optimized indexing and keyword-search paths on a 70,000-line corpus and on the ~2M-line target corpus. It is not a regression gate.
+
+- **Machine:** Windows 11 Home (10.0.26300), 12th Gen Intel Core i5-12450HX (8 cores, 12 logical processors), 16 GB RAM (16,890,322,944 bytes), `x86_64-pc-windows-gnu`, `rustc 1.100.1`.
+- **Commands:** `AETHER_BENCH_FILES_PER_LANGUAGE=50 AETHER_BENCH_FUNCTIONS_PER_FILE=100 cargo bench --profile release -p aether-core` for the 70,000-line corpus. For the target-scale corpus: `AETHER_BENCH_FILES_PER_LANGUAGE=667 AETHER_BENCH_FUNCTIONS_PER_FILE=214 cargo bench --profile release -p aether-core --bench indexing -- index/cold`, then the same environment with `--bench search`. The release profile was selected with `--profile release` because `cargo bench` on this toolchain rejects `--release`.
+- **Generated corpora:** 70,000-line corpus: 150 files (50 Rust, 50 TypeScript, 50 Python), 15,000 functions, and 70,000 lines. Target-scale corpus: 2,001 files (667 per language), 428,214 functions, and 1,998,332 lines (99.9% of the 2M-line target). Both corpora are generated just before each run, so the OS file cache is warm. Each cold sample used a fresh empty database; each incremental sample pre-indexed a fresh database outside the measured routine; the target-scale search benchmark indexed the corpus once outside the measured routines.
+- **Method:** Criterion `iter_batched`; indexing sample size 10, search sample size 30; 95% confidence intervals. Results are the Criterion mean [95% CI]. Cold indexing was measured at target scale; incremental indexing was measured on the 70,000-line corpus. Both targets exited 0.
+
+| Workload (70,000-line corpus) | Criterion result | Target | Result |
+|---|---|---|---|
+| Cold index, empty database | mean 1.446 s [1.378, 1.529] | < 90 s at 2M lines | Not at target scale; see the target-scale row below |
+| Incremental re-index, no file changes | mean 62.65 ms [58.03, 67.83] | < 3 s | Pass |
+| Incremental re-index, one changed file | mean 88.52 ms [84.90, 92.90] | < 3 s | Pass |
+| Search: unique symbol | mean 638 µs [607, 676] | < 80 ms | Pass |
+| Search: `rate limiting`, no filter | mean 582 µs [555, 615] | < 80 ms | Pass |
+| Search: `rate limiting`, Rust filter, default limit | mean 5.78 ms [4.44, 7.32] | < 80 ms | Pass |
+| Search: `rate limiting`, Python filter, limit 50 | mean 700 µs [686, 720] | < 80 ms | Pass |
+
+| Workload (1,998,332-line target-scale corpus) | Criterion result | Target | Result |
+|---|---|---|---|
+| Cold index, empty database | mean 54.09 s [50.33, 57.44] | < 90 s | Pass |
+| Search: unique symbol | mean 693 µs [652, 750] | < 80 ms | Pass |
+| Search: `rate limiting`, no filter | mean 586 µs [557, 617] | < 80 ms | Pass |
+| Search: `rate limiting`, Rust filter, default limit | mean 62.56 ms [61.36, 63.87] | < 80 ms | Pass |
+| Search: `rate limiting`, Python filter, limit 50 | mean 714 µs [676, 760] | < 80 ms | Pass |
+
+The optimized build meets the cold-index target at the ~2M-line corpus and all keyword-search targets at both corpus sizes on this machine. Incremental indexing was not rerun at target scale after the optimization; the earlier 2M-line CLI baseline below remains the only target-scale incremental measurement. The daemon memory target is still unmeasured because no daemon exists.
+
+### Pre-optimization Phase 1 CLI baseline (2026-12-25)
 
 This is a one-off release-CLI baseline against a generated repository. It records current behavior. It is not a regression gate or a Criterion benchmark.
 
@@ -378,7 +408,7 @@ This is a one-off release-CLI baseline against a generated repository. It record
 | Search: `compute`, Rust filter, default limit 20 | median 359.8 ms (305.5–441.6 ms, 12 runs); 20 results | < 80 ms | Miss |
 | Search: `compute`, no filter, default limit 20 | median 630.8 ms (336.3–784.5 ms, 12 runs); 20 results | < 80 ms | Miss |
 
-The cold-index target and the common-keyword search target are not met in this measurement. The generated corpus is a heavy keyword case: every function shares the same documentation words and name prefix, so each common keyword matches the full symbol set. Indexing is sequential in Phase 1, and the corpus hit the 20,000-relationship write limit. The incremental targets and unique-symbol search target are met. The < 1.5 GB daemon target was not measured because no daemon exists.
+These were the pre-optimization baseline measurements: the cold-index and common-keyword search targets were not met, indexing was sequential, and the corpus hit the 20,000-relationship write limit. The incremental targets and unique-symbol search target were met. The optimized Criterion measurements above supersede these numbers for the cold-index and keyword-search targets. The < 1.5 GB daemon target was not measured because no daemon exists.
 
 ## 8. Distribution
 

@@ -960,7 +960,7 @@ follow_symlinks = false
 include_hidden = false
 include_non_git = false
 max_file_size_kb = 1024
-# 0 selects available parallelism; indexing is sequential and does not use this yet.
+# 0 selects available parallelism; values bound file read/hash/extract worker threads.
 workers = 0
 watch = false
 debounce_ms = 500

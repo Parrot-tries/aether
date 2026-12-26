@@ -111,7 +111,7 @@ pub fn bench_config() -> Config {
             include_hidden: false,
             include_non_git: false,
             max_file_size_kb: 1024,
-            workers: 1,
+            workers: 0,
             watch: false,
             debounce_ms: 500,
         },

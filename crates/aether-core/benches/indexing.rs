@@ -62,18 +62,23 @@ fn bench_indexing(c: &mut Criterion) {
         );
     });
 
+    let first_rust_path = corpus.first_rust_path();
+    let original_first_rust =
+        fs::read_to_string(&first_rust_path).expect("read original benchmark Rust source file");
+
     group.bench_function("incremental_one_file_changed", |b| {
         b.iter_batched(
             || {
+                fs::write(&first_rust_path, &original_first_rust)
+                    .expect("restore original benchmark Rust source file");
                 let (dir, db) = open_indexed_database(&corpus, &config);
                 let change = CHANGE_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-                let path = corpus.first_rust_path();
-                let mut content =
-                    fs::read_to_string(&path).expect("read benchmark Rust source file");
+                let mut content = original_first_rust.clone();
                 content.push_str(&format!(
                     "\npub fn benchmark_changed_{change}() -> u64 {{\n    {change}\n}}\n"
                 ));
-                fs::write(&path, content).expect("write changed benchmark Rust source file");
+                fs::write(&first_rust_path, content)
+                    .expect("write changed benchmark Rust source file");
                 (dir, db)
             },
             |(_dir, mut db)| {

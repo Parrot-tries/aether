@@ -746,3 +746,41 @@ fn discovers_multiple_repositories_and_plain_folder_when_enabled() {
     let (_, value) = search(&sandbox, &["beta_marker", "--language", "python"]);
     assert_eq!(result_names(&value), vec!["beta_marker"]);
 }
+
+#[test]
+fn bulk_index_rebuilds_fts_and_restores_triggers() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.init_git_repo("bulk");
+    let mut source = String::new();
+    for index in 0..600 {
+        source.push_str(&format!(
+            "pub fn bulk_symbol_{index:03}() -> u64 {{ {index} }}\n"
+        ));
+    }
+    sandbox.write_text("bulk/src/bulk.rs", &source);
+    sandbox.write_config(std::slice::from_ref(&repo), "");
+
+    let (code, value) = sandbox.run_json(["index", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    let report = &value["data"]["report"]["repositories"][0];
+    assert_eq!(report["files_indexed"].as_u64(), Some(1));
+    assert_eq!(report["symbols_written"].as_u64(), Some(600));
+    let (code, value) = search(&sandbox, &["bulk_symbol_599"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(result_names(&value), vec!["bulk_symbol_599"]);
+
+    // A small incremental change must use the restored FTS triggers.
+    sandbox.write_text(
+        "bulk/src/extra.rs",
+        "pub fn trigger_marker() -> u64 { 1 }\n",
+    );
+    let (code, value) = sandbox.run_json(["index", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    let report = &value["data"]["report"]["repositories"][0];
+    assert_eq!(report["mode"].as_str(), Some("incremental"));
+    assert_eq!(report["files_indexed"].as_u64(), Some(1));
+    assert_eq!(report["symbols_written"].as_u64(), Some(1));
+    let (code, value) = search(&sandbox, &["trigger_marker"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(result_names(&value), vec!["trigger_marker"]);
+}

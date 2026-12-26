@@ -90,13 +90,13 @@ CI on GitHub-hosted Ubuntu, macOS, and Windows runners passed on `main` after th
 Not verified or not implemented in Phase 1:
 
 - MSVC linking on this machine (no Visual Studio linker installed); the GNU toolchain was used.
-- Performance targets: a one-off Phase 1 CLI measurement on a generated 2M-line repository is recorded in [architecture.md](architecture.md#7-performance-approach-and-benchmarks). Incremental re-index (median 266.5 ms unchanged, 529.5 ms for one changed file) and unique-symbol search (median 37.2 ms) met their targets. Cold index (165.8 s vs < 90 s) and common-keyword search (median 359.8–646.9 ms vs < 80 ms) missed their targets. A Criterion harness for the main indexing and keyword-search paths now exists in `crates/aether-core/benches/` (`cargo bench -p aether-core`); indexing is still sequential.
+- Performance targets: the Criterion harness in `crates/aether-core/benches/` (`cargo bench -p aether-core`) measures the main indexing and keyword-search paths. A release-profile run on 2026-12-26 met the targets on the measured corpora: on a 1,998,332-line target-scale corpus, cold index mean 54.09 s (< 90 s), common-keyword search 586 µs unfiltered / 62.56 ms Rust-filtered / 714 µs Python-filtered with limit 50, and unique-symbol search 693 µs (all < 80 ms). On a 70,000-line corpus, incremental re-index means were 62.65 ms unchanged and 88.52 ms for one changed file (< 3 s). Incremental indexing was not rerun at target scale. The earlier pre-optimization 2M-line CLI baseline (165.8 s cold index and 359.8–646.9 ms common search) remains in [architecture.md](architecture.md#7-performance-approach-and-benchmarks) for comparison. These are single-machine measurements, not guaranteed performance.
 - Full index-transaction rollback under an injected mid-transaction failure (rollback behavior relies on SQLite transactions; stale-run recovery and failed initial-run status are tested).
 - Embeddings, semantic/hybrid ranking, structural relationship traversal, reports, watcher/daemon, Git history metadata, the desktop app, and subscription verification.
 
 ## 3. Deliberate Phase 1 non-goals
 
-- Parallel extraction (`workers` is validated but currently unused) and bounded batching for very large repositories.
+- Streaming commits for repositories whose changed-file set does not fit in memory; changed extracted files are held until the repository commit.
 - Garbage collection of soft-deleted rows (rows remain for history; no purge command yet).
 - Cross-file relationship resolution (edges keep `target_name` when the target is not in the same file).
 - JavaScript/Ruby/Lua/Go extractors; these are detected as unsupported.
